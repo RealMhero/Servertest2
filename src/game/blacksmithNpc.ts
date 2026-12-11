@@ -72,6 +72,7 @@ export async function preloadBlacksmithNpcModel(
         mat.map.needsUpdate = true;
       }
       const geo = mesh.geometry;
+      geo.computeBoundingBox();
       geo.computeBoundingSphere();
       found = { geometry: geo, material: mat };
     });
@@ -205,8 +206,12 @@ export class BlacksmithNpc {
     const mesh = new THREE.Mesh(part.geometry, mat);
     mesh.castShadow = true;
     mesh.receiveShadow = true;
-    // Calibrated from npc1-v1.glb: min y = -0.952, height 1.903m, facing +Z
-    mesh.position.y = 0.952;
+    const bb = part.geometry.boundingBox;
+    const rawHeight = bb ? Math.max(0.2, bb.max.y - bb.min.y) : 1.903;
+    const scale = 1.88 / rawHeight;
+    const minY = bb ? bb.min.y : -0.952;
+    mesh.scale.setScalar(scale);
+    mesh.position.y = -minY * scale;
     this.npcMesh = mesh;
     this.modelHolder.add(mesh);
     this.disposables.push(mat);
@@ -214,9 +219,9 @@ export class BlacksmithNpc {
 
   public update(dt: number): void {
     this.elapsed += dt;
-    const breathe = 1 + Math.sin(this.elapsed * 2.3) * 0.014;
-    this.modelHolder.scale.set(1, breathe, 1);
-    this.modelHolder.rotation.y = Math.sin(this.elapsed * 0.9) * 0.06;
+    const breathe = 1 + Math.sin(this.elapsed * 2.1) * 0.008;
+    this.modelHolder.scale.setScalar(breathe);
+    this.modelHolder.rotation.y = Math.sin(this.elapsed * 0.9) * 0.055;
   }
 
   public dispose(): void {

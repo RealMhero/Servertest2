@@ -45,6 +45,7 @@ import {
 } from './settings';
 import {
   ARMOR_SET_DEFS,
+  ARMOR_SET_ORDER,
   type ArmorSetTier,
   calculateMonsterDamage,
   calculatePlayerDamage,
@@ -62,10 +63,10 @@ import {
   getArmorSetButterflyTier,
   getDominantArmorTier,
   getXpRequiredForLevel,
-  isValidArmorSetTier,
-  isValidGearSlotTier,
   MAX_PLAYER_LEVEL,
   MAX_UPGRADE_LEVEL,
+  normalizeArmorSetTier,
+  normalizeGearSlotTier,
   type PlayerCombatStats,
   type RolledUpgradeStoneKind,
   rollGearPieceDropForMonsterLevel,
@@ -80,11 +81,15 @@ import {
   type BagItemId,
   DEFAULT_INVENTORY,
   type InventoryState,
+  makeFullSetBagItemId,
+  makeGearPieceItemId,
   parseGearPieceItemId,
   PIECE_SLOT_LABEL_TH,
+  SHOP_EQUIPMENT_TIERS,
 } from './inventory';
 import { BlacksmithNpc, preloadBlacksmithNpcModel } from './blacksmithNpc';
 import { preloadVillageGuardModel, VillageGuard } from './villageGuard';
+import { preloadVillageNpcModels, VillageNpc } from './villageNpcs';
 import { MultiplayerClient } from '../network/multiplayerClient';
 import { RemotePlayerManager } from './remotePlayers';
 import { WorldDropManager } from './worldDrops';
@@ -134,6 +139,7 @@ export interface LootDropPopup {
   id: number;
   setTier: ArmorSetTier;
   pieceSlot?: GearPieceSlot;
+  upgradePlus?: number;
   nameTh: string;
   requiredLevel: number;
   createdAt: number;
@@ -231,6 +237,7 @@ export interface HudSnapshot {
   currentMapName: string;
   nearbyPortal: PortalDef | null;
   nearbyBlacksmith: boolean;
+  nearbyShopNpc: boolean;
   mining: MiningHudState;
   inventory: InventoryState;
   onlineCount: number;
@@ -454,12 +461,17 @@ export class FantasyGameEngine {
   private playerHp = 100;
   private inventory: InventoryState = {
     ...DEFAULT_INVENTORY,
+    setCounts: { ...DEFAULT_INVENTORY.setCounts },
     pieceCounts: createInitialPieceCounts(1),
     gearUpgradeLevels: createInitialUpgradeLevels(),
   };
   private blacksmithNpc: BlacksmithNpc | null = null;
   private nearbyBlacksmith = false;
   private onBlacksmithInteract?: () => void;
+  private villageNpcs: VillageNpc[] = [];
+  private nearbyShopNpc = false;
+  private onShopInteract?: () => void;
+  private onWarpToVillage?: () => boolean;
   private miningOreId: string | null = null;
   private miningAuto = false;
   private miningElapsed = 0;
@@ -467,7 +479,7 @@ export class FantasyGameEngine {
   private miningSparkAccum = 0;
   private miningToast: string | null = null;
   private miningToastTimer = 0;
-  private equippedSet: ArmorSetTier = 'starter';
+  private equippedSet: ArmorSetTier = 'lv1';
   private equippedGear: EquippedGearMap = { ...DEFAULT_EQUIPPED_GEAR };
   private recentLootPopup: LootDropPopup | null = null;
   private nextLootPopupId = 1;
@@ -641,6 +653,7 @@ export class FantasyGameEngine {
       this.worldDrops = new WorldDropManager(this.scene);
       void preloadCharacterGlbModels();
       void preloadBlacksmithNpcModel();
+      void preloadVillageNpcModels();
       void preloadVillageGuardModel();
       void preloadTreeGlbModel();
       void preloadMonsterGlbModelsForMap(this.mapData, this.getBossKindForMap(this.mapData));
@@ -728,6 +741,7 @@ export class FantasyGameEngine {
       options.onProgress?.(74, 'กำลังเตรียมตัวละครอัศวิน อาวุธ ช่างตีเหล็ก และโมเดลมอนสเตอร์ 3D...');
       await preloadCharacterGlbModels();
       await preloadBlacksmithNpcModel();
+      await preloadVillageNpcModels();
       await preloadVillageGuardModel();
       await preloadMonsterGlbModelsForMap(
         engine.mapData,
@@ -811,12 +825,34 @@ export class FantasyGameEngine {
       this.blacksmithNpc.dispose();
       this.blacksmithNpc = null;
     }
+    for (let i = 0; i < this.villageNpcs.length; i++) {
+      this.villageNpcs[i].dispose();
+    }
+    this.villageNpcs.length = 0;
+
     if (this.mapData.biome === 'village') {
       const nx = -20.2;
       const nz = 31.2;
       const ny = this.world.surfaceHeightAt(nx, nz);
       this.blacksmithNpc = new BlacksmithNpc(this.scene, this.textures, nx, ny, nz, 0.45);
       this.world.colliders.push({ x: nx, z: nz, radius: 0.72 });
+
+      const placements: Array<{
+        kind: 'shopkeeper' | 'skill_master' | 'village_chief';
+        x: number;
+        z: number;
+        rotY: number;
+      }> = [
+        { kind: 'shopkeeper', x: -14.0, z: 15.5, rotY: 0.85 },
+        { kind: 'skill_master', x: 14.8, z: 13.0, rotY: -0.95 },
+        { kind: 'village_chief', x: 21.5, z: 29.8, rotY: -0.45 },
+      ];
+      for (const p of placements) {
+        const py = this.world.surfaceHeightAt(p.x, p.z);
+        const npc = new VillageNpc(this.scene, this.textures, p.kind, p.x, py, p.z, p.rotY);
+        this.villageNpcs.push(npc);
+        this.world.colliders.push({ x: p.x, z: p.z, radius: 0.72 });
+      }
     }
   }
 
@@ -932,6 +968,11 @@ export class FantasyGameEngine {
       this.blacksmithNpc = null;
     }
     this.nearbyBlacksmith = false;
+    for (let i = 0; i < this.villageNpcs.length; i++) {
+      this.villageNpcs[i].dispose();
+    }
+    this.villageNpcs.length = 0;
+    this.nearbyShopNpc = false;
 
     this.scene.remove(this.terrain);
     this.terrain.geometry.dispose();
@@ -1160,6 +1201,10 @@ export class FantasyGameEngine {
       if (!e.repeat) {
         if (this.nearbyBlacksmith && this.onBlacksmithInteract) {
           this.onBlacksmithInteract();
+          return;
+        }
+        if (this.nearbyShopNpc && this.onShopInteract) {
+          this.onShopInteract();
           return;
         }
         if (this.getNearbyOre()) {
@@ -1577,19 +1622,55 @@ export class FantasyGameEngine {
     this.mpClient.send({ type: 'player_state', player: this.buildNetworkPlayerState(0, 0) });
   }
 
-  private grantGearPieceDrop(tier: ArmorSetTier, piece: GearPieceSlot, worldX: number, worldZ: number, worldY: number): void {
+  private getTierAccentTint(tier: ArmorSetTier): number {
+    switch (tier) {
+      case 'lv50':
+        return 0xfb7185;
+      case 'lv40':
+        return 0xfbbf24;
+      case 'lv30':
+        return 0xc084fc;
+      case 'lv20':
+        return 0x38bdf8;
+      case 'lv10':
+        return 0x4ade80;
+      default:
+        return 0xe2e8f0;
+    }
+  }
+
+  private grantGearPieceDrop(
+    tier: ArmorSetTier,
+    piece: GearPieceSlot,
+    worldX: number,
+    worldZ: number,
+    worldY: number,
+    upgradePlus = 0,
+  ): void {
     const counts = this.inventory.pieceCounts[tier];
     counts[piece] = Math.min(999, (counts[piece] ?? 0) + 1);
+    const plus = Math.min(MAX_UPGRADE_LEVEL, Math.max(0, Math.round(upgradePlus)));
+    if (plus > 0) {
+      const prevLv = this.inventory.gearUpgradeLevels[tier][piece] ?? 0;
+      if (plus > prevLv) {
+        this.inventory.gearUpgradeLevels[tier][piece] = plus;
+        this.syncCharacterUpgradeVisuals();
+      }
+    }
     const setDef = ARMOR_SET_DEFS[tier];
     this.recentLootPopup = {
       id: this.nextLootPopupId++,
       setTier: tier,
       pieceSlot: piece,
-      nameTh: `${PIECE_SLOT_LABEL_TH[piece]} · ${setDef.shortName}`,
+      upgradePlus: plus > 0 ? plus : undefined,
+      nameTh:
+        plus > 0
+          ? `${PIECE_SLOT_LABEL_TH[piece]} +${plus} · ${setDef.shortName}`
+          : `${PIECE_SLOT_LABEL_TH[piece]} · ${setDef.shortName}`,
       requiredLevel: setDef.requiredLevel,
       createdAt: performance.now(),
     };
-    const dropTint = tier === 'kings2' ? 0x38bdf8 : tier === 'kings1' ? 0xfbbf24 : 0xe2e8f0;
+    const dropTint = this.getTierAccentTint(tier);
     this.world.spawnSlamShockwave(_scratchOrigin.set(worldX, worldY + 0.1, worldZ), dropTint);
     this.world.spawnPunchSparks(_scratchOrigin.set(worldX, worldY + 1.0, worldZ), _scratchUp, 36, dropTint);
     this.sound.playDivineImpact();
@@ -1845,7 +1926,14 @@ export class FantasyGameEngine {
           this.inventory.upgradeStonesSuper = Math.min(99999, this.inventory.upgradeStonesSuper + removed.amount);
           this.sound.playDivineImpact();
         } else if (removed.kind === 'gear_piece' && removed.gearTier && removed.gearPiece) {
-          this.grantGearPieceDrop(removed.gearTier, removed.gearPiece, removed.x, removed.z, removed.y);
+          this.grantGearPieceDrop(
+            removed.gearTier,
+            removed.gearPiece,
+            removed.x,
+            removed.z,
+            removed.y,
+            removed.upgradePlus ?? 0,
+          );
         }
         this.hudThrottle = 1;
       }
@@ -2027,7 +2115,14 @@ export class FantasyGameEngine {
 
       const pieceDrop = rollGearPieceDropForMonsterLevel(m.level, m.isBoss);
       if (pieceDrop) {
-        this.grantGearPieceDrop(pieceDrop.tier, pieceDrop.piece, m.position.x, m.position.z, m.position.y);
+        this.grantGearPieceDrop(
+          pieceDrop.tier,
+          pieceDrop.piece,
+          m.position.x,
+          m.position.z,
+          m.position.y,
+          pieceDrop.upgradePlus,
+        );
       }
 
       if (!this.wsConnected) {
@@ -2044,7 +2139,7 @@ export class FantasyGameEngine {
   private spawnLocalVisualDrops(
     m: DemonMonster,
     goldAmount: number,
-    pieceDrop: { tier: ArmorSetTier; piece: GearPieceSlot } | null,
+    pieceDrop: { tier: ArmorSetTier; piece: GearPieceSlot; upgradePlus?: number } | null,
     stoneDrops: RolledUpgradeStoneKind[] = [],
   ): void {
     if (!this.worldDrops) return;
@@ -2064,7 +2159,7 @@ export class FantasyGameEngine {
         | 'upgrade_stone_high'
         | 'upgrade_stone_super',
       amount: number,
-      extra?: { gearTier?: ArmorSetTier; gearPiece?: GearPieceSlot },
+      extra?: { gearTier?: ArmorSetTier; gearPiece?: GearPieceSlot; upgradePlus?: number },
     ) => {
       const ang = Math.random() * Math.PI * 2;
       const dist = kind === 'gold' ? 0.55 : 1.05;
@@ -2081,6 +2176,7 @@ export class FantasyGameEngine {
         z: dz,
         gearTier: extra?.gearTier,
         gearPiece: extra?.gearPiece,
+        upgradePlus: extra?.upgradePlus,
         createdAt: now,
       });
     };
@@ -2094,7 +2190,11 @@ export class FantasyGameEngine {
       spawn(stoneKind, 1);
     }
     if (pieceDrop) {
-      spawn('gear_piece', 1, { gearTier: pieceDrop.tier, gearPiece: pieceDrop.piece });
+      spawn('gear_piece', 1, {
+        gearTier: pieceDrop.tier,
+        gearPiece: pieceDrop.piece,
+        upgradePlus: pieceDrop.upgradePlus,
+      });
     }
   }
 
@@ -2235,10 +2335,31 @@ export class FantasyGameEngine {
       return true;
     }
 
-    if (itemId === 'set_starter' || itemId === 'set_kings1' || itemId === 'set_kings2') {
-      const tier: ArmorSetTier =
-        itemId === 'set_kings2' ? 'kings2' : itemId === 'set_kings1' ? 'kings1' : 'starter';
-      return this.equipArmorSet(tier).ok;
+    if (itemId === 'warp_scroll') {
+      if (this.inventory.warpScrolls <= 0 || this.portalTransitioning || this.isPlayerDead) return false;
+      if (!this.onWarpToVillage || !this.onWarpToVillage()) return false;
+      this.inventory.warpScrolls--;
+      this.sound.playTransform(false);
+      this.world.spawnSlamShockwave(
+        _scratchOrigin.set(this.charPos.x, this.charPos.y + 0.12, this.charPos.z),
+        0x38bdf8,
+      );
+      this.world.spawnPunchSparks(
+        _scratchOrigin.set(this.charPos.x, this.charPos.y + 1.2, this.charPos.z),
+        _scratchUp,
+        28,
+        0x7dd3fc,
+      );
+      this.sendImmediatePlayerState();
+      this.hudThrottle = 1;
+      return true;
+    }
+
+    if (itemId.startsWith('set_')) {
+      const tier = BAG_ITEM_DEFS[itemId]?.setTier;
+      if (tier) {
+        return this.equipArmorSet(tier).ok;
+      }
     }
 
     const parsedPiece = parseGearPieceItemId(itemId);
@@ -2251,6 +2372,14 @@ export class FantasyGameEngine {
 
   public setOnBlacksmithInteract(cb?: () => void): void {
     this.onBlacksmithInteract = cb;
+  }
+
+  public setOnShopInteract(cb?: () => void): void {
+    this.onShopInteract = cb;
+  }
+
+  public setOnWarpToVillage(cb?: () => boolean): void {
+    this.onWarpToVillage = cb;
   }
 
   private getNearbyOre() {
@@ -2435,12 +2564,12 @@ export class FantasyGameEngine {
     if (result.outcome === 'damaged') {
       destroyed = true;
       this.inventory.gearUpgradeLevels[tier][piece] = 0;
-      const isStarterBaseWeapon = tier === 'starter' && (piece === 'sword' || piece === 'bow');
+      const isStarterBaseWeapon = tier === 'lv1' && (piece === 'sword' || piece === 'bow');
       if (!isStarterBaseWeapon) {
         const nextCount = Math.max(0, ownedCount - 1);
         this.inventory.pieceCounts[tier][piece] = nextCount;
         if (nextCount <= 0 && this.equippedGear[piece] === tier) {
-          this.equippedGear[piece] = piece === 'sword' || piece === 'bow' ? 'starter' : 'none';
+          this.equippedGear[piece] = piece === 'sword' || piece === 'bow' ? 'lv1' : 'none';
           this.equippedSet = getDominantArmorTier(this.equippedGear);
           this.character.applyEquippedGear(this.equippedGear, this.character.armorEquipped);
         }
@@ -2502,7 +2631,10 @@ export class FantasyGameEngine {
     };
   }
 
-  public buyShopItem(itemId: 'hp_potion' | 'divine_elixir' | 'mining_gloves', count = 1): boolean {
+  public buyShopItem(
+    itemId: 'hp_potion' | 'divine_elixir' | 'warp_scroll' | 'mining_gloves',
+    count = 1,
+  ): boolean {
     const def = BAG_ITEM_DEFS[itemId];
     const price = (def.buyGold ?? 9999) * Math.max(1, count);
     if (this.inventory.gold < price) return false;
@@ -2515,6 +2647,10 @@ export class FantasyGameEngine {
       if (this.inventory.divineElixirs + count > 999) return false;
       this.inventory.gold -= price;
       this.inventory.divineElixirs += count;
+    } else if (itemId === 'warp_scroll') {
+      if (this.inventory.warpScrolls + count > 999) return false;
+      this.inventory.gold -= price;
+      this.inventory.warpScrolls += count;
     } else {
       if (this.inventory.miningGloves + count > 999) return false;
       this.inventory.gold -= price;
@@ -2527,6 +2663,52 @@ export class FantasyGameEngine {
     this.sound.playCrystalHit();
     this.hudThrottle = 1;
     return true;
+  }
+
+  public buyShopGear(
+    tier: ArmorSetTier,
+    target: GearPieceSlot | 'full_set',
+  ): { ok: boolean; message: string } {
+    if (!SHOP_EQUIPMENT_TIERS.includes(tier)) {
+      return { ok: false, message: 'อุปกรณ์ระดับนี้ไม่มีวางขายในร้าน (ต้องล่าจากมอนสเตอร์)' };
+    }
+
+    if (target === 'full_set') {
+      const def = BAG_ITEM_DEFS[makeFullSetBagItemId(tier)];
+      const price = def?.buyGold ?? 999999;
+      if (this.inventory.gold < price) {
+        return { ok: false, message: `ทองไม่พอ (ต้องการ ${price.toLocaleString()} G)` };
+      }
+      if ((this.inventory.setCounts[tier] ?? 0) >= 999) {
+        return { ok: false, message: 'จำนวนในกระเป๋าเต็มแล้ว' };
+      }
+      this.inventory.gold -= price;
+      this.inventory.setCounts[tier] = Math.min(999, (this.inventory.setCounts[tier] ?? 0) + 1);
+      for (const p of GEAR_PIECE_ORDER) {
+        this.inventory.pieceCounts[tier][p] = Math.min(999, (this.inventory.pieceCounts[tier][p] ?? 0) + 1);
+      }
+      this.sound.playDivineImpact();
+      this.sendImmediatePlayerState();
+      this.hudThrottle = 1;
+      return { ok: true, message: `ซื้อ ${def?.nameTh ?? ARMOR_SET_DEFS[tier].nameTh} สำเร็จ!` };
+    }
+
+    const pieceItemId = makeGearPieceItemId(tier, target);
+    const def = BAG_ITEM_DEFS[pieceItemId];
+    const price = def?.buyGold ?? 999999;
+    if (this.inventory.gold < price) {
+      return { ok: false, message: `ทองไม่พอ (ต้องการ ${price.toLocaleString()} G)` };
+    }
+    const curCount = this.inventory.pieceCounts[tier]?.[target] ?? 0;
+    if (curCount >= 999) {
+      return { ok: false, message: 'จำนวนในกระเป๋าเต็มแล้ว' };
+    }
+    this.inventory.gold -= price;
+    this.inventory.pieceCounts[tier][target] = Math.min(999, curCount + 1);
+    this.sound.playCrystalHit();
+    this.sendImmediatePlayerState();
+    this.hudThrottle = 1;
+    return { ok: true, message: `ซื้อ ${def?.nameTh ?? PIECE_SLOT_LABEL_TH[target]} สำเร็จ!` };
   }
 
   public sellInventoryItem(itemId: BagItemId, sellAll = false): boolean {
@@ -2547,15 +2729,26 @@ export class FantasyGameEngine {
       return true;
     }
 
-    const isArmorSet = itemId === 'set_starter' || itemId === 'set_kings1' || itemId === 'set_kings2';
+    const setTier = itemId.startsWith('set_') ? BAG_ITEM_DEFS[itemId]?.setTier : undefined;
+    if (setTier) {
+      const owned = this.inventory.setCounts[setTier] ?? 0;
+      const minKeep = setTier === 'lv1' ? 1 : 0;
+      if (owned <= minKeep) return false;
+      const qty = sellAll ? owned - minKeep : 1;
+      this.inventory.setCounts[setTier] = owned - qty;
+      this.inventory.gold = Math.min(10000000, this.inventory.gold + unitGold * qty);
+      this.sound.playCrystalHit();
+      this.hudThrottle = 1;
+      return true;
+    }
+
     if (
       itemId !== 'exp_potion' &&
       itemId !== 'ancient_key' &&
       itemId !== 'magic_scroll' &&
       itemId !== 'mana_shard' &&
       itemId !== 'beast_trophy' &&
-      itemId !== 'boss_core' &&
-      !isArmorSet
+      itemId !== 'boss_core'
     ) {
       return false;
     }
@@ -2570,24 +2763,8 @@ export class FantasyGameEngine {
               ? 'manaShards'
               : itemId === 'beast_trophy'
                 ? 'beastTrophies'
-                : itemId === 'boss_core'
-                  ? 'bossCores'
-                  : itemId === 'set_starter'
-                    ? 'starterSets'
-                    : itemId === 'set_kings1'
-                      ? 'kings1Sets'
-                      : 'kings2Sets';
+                : 'bossCores';
     const owned = this.inventory[key];
-
-    if (isArmorSet) {
-      if (owned <= 1) return false;
-      const qty = sellAll ? owned - 1 : 1;
-      this.inventory[key] = owned - qty;
-      this.inventory.gold = Math.min(10000000, this.inventory.gold + unitGold * qty);
-      this.sound.playCrystalHit();
-      this.hudThrottle = 1;
-      return true;
-    }
 
     if (owned <= 0) return false;
     const qty = sellAll ? owned : 1;
@@ -3056,13 +3233,24 @@ export class FantasyGameEngine {
       return;
     }
 
-    // 0b. Check tap on Blacksmith NPC when nearby
+    // 0b. Check tap on Blacksmith NPC or Interactive Shopkeeper NPC when nearby
     if (this.blacksmithNpc && this.nearbyBlacksmith) {
       this.rayHitsScratch.length = 0;
       this.raycaster.intersectObject(this.blacksmithNpc.group, true, this.rayHitsScratch);
       if (this.rayHitsScratch.length > 0 && this.onBlacksmithInteract) {
         this.onBlacksmithInteract();
         return;
+      }
+    }
+    if (this.nearbyShopNpc && this.onShopInteract) {
+      const shopNpc = this.villageNpcs.find((n) => n.kind === 'shopkeeper');
+      if (shopNpc) {
+        this.rayHitsScratch.length = 0;
+        this.raycaster.intersectObject(shopNpc.group, true, this.rayHitsScratch);
+        if (this.rayHitsScratch.length > 0) {
+          this.onShopInteract();
+          return;
+        }
       }
     }
 
@@ -3280,12 +3468,7 @@ export class FantasyGameEngine {
   public equipGearPiece(piece: GearPieceSlot, tier: GearSlotTier): { ok: boolean; message: string } {
     if (tier !== 'none') {
       const pieceOwned = (this.inventory.pieceCounts[tier]?.[piece] ?? 0) > 0;
-      const fullSetOwned =
-        tier === 'starter'
-          ? this.inventory.starterSets > 0
-          : tier === 'kings1'
-            ? this.inventory.kings1Sets > 0
-            : this.inventory.kings2Sets > 0;
+      const fullSetOwned = (this.inventory.setCounts[tier] ?? 0) > 0;
       if (!pieceOwned && !fullSetOwned) {
         return { ok: false, message: 'ยังไม่มีชิ้นส่วนอุปกรณ์นี้ในกระเป๋า' };
       }
@@ -3317,7 +3500,7 @@ export class FantasyGameEngine {
       this.playerHp = nextMaxHp;
     }
 
-    const tint = tier === 'kings2' ? 0x38bdf8 : tier === 'kings1' ? 0xfbbf24 : 0xe2e8f0;
+    const tint = tier === 'none' ? 0xe2e8f0 : this.getTierAccentTint(tier);
     this.world.spawnPunchSparks(
       _scratchOrigin.set(this.charPos.x, this.charPos.y + 1.15, this.charPos.z),
       _scratchUp,
@@ -3334,12 +3517,7 @@ export class FantasyGameEngine {
   }
 
   public equipArmorSet(tier: ArmorSetTier): { ok: boolean; message: string } {
-    const fullSetOwned =
-      tier === 'starter'
-        ? this.inventory.starterSets
-        : tier === 'kings1'
-          ? this.inventory.kings1Sets
-          : this.inventory.kings2Sets;
+    const fullSetOwned = this.inventory.setCounts[tier] ?? 0;
     const anyPieceOwned = GEAR_PIECE_ORDER.some((p) => (this.inventory.pieceCounts[tier]?.[p] ?? 0) > 0);
     if (fullSetOwned <= 0 && !anyPieceOwned) {
       return { ok: false, message: 'ยังไม่มีชุดเกราะนี้ในกระเป๋า' };
@@ -3368,7 +3546,7 @@ export class FantasyGameEngine {
       this.playerHp = nextMaxHp;
     }
 
-    const tint = tier === 'kings2' ? 0x38bdf8 : tier === 'kings1' ? 0xfbbf24 : 0xe2e8f0;
+    const tint = this.getTierAccentTint(tier);
     this.world.spawnSlamShockwave(
       _scratchOrigin.set(this.charPos.x, this.charPos.y + 0.12, this.charPos.z),
       tint,
@@ -3379,7 +3557,7 @@ export class FantasyGameEngine {
       28,
       tint,
     );
-    this.sound.playTransform(tier === 'kings2');
+    this.sound.playTransform(tier === 'lv40' || tier === 'lv50');
     this.sendImmediatePlayerState();
     this.hudThrottle = 1;
     return { ok: true, message: `สวมใส่ ${def.nameTh} แล้ว!` };
@@ -3712,30 +3890,37 @@ export class FantasyGameEngine {
     this.bossesSlain = Math.max(0, Math.round(save.bossesSlain ?? 0));
     this.manaHits = Math.max(0, Math.round(save.manaHits));
     this.highestDamage = Math.max(0, Math.round(save.highestDamage ?? 0));
+    const setCounts: Record<ArmorSetTier, number> = {
+      lv1: Math.min(999, Math.max(1, Math.round(save.setCounts?.lv1 ?? save.starterSets ?? 1))),
+      lv10: Math.min(999, Math.max(0, Math.round(save.setCounts?.lv10 ?? 0))),
+      lv20: Math.min(999, Math.max(0, Math.round(save.setCounts?.lv20 ?? save.kings1Sets ?? 0))),
+      lv30: Math.min(999, Math.max(0, Math.round(save.setCounts?.lv30 ?? save.kings2Sets ?? 0))),
+      lv40: Math.min(999, Math.max(0, Math.round(save.setCounts?.lv40 ?? 0))),
+      lv50: Math.min(999, Math.max(0, Math.round(save.setCounts?.lv50 ?? 0))),
+    };
+
     const pieceCounts: GearPieceCounts = createInitialPieceCounts(1);
-    const rawPieces = save.pieceCounts as Partial<GearPieceCounts> | undefined;
-    const tiers: ArmorSetTier[] = ['starter', 'kings1', 'kings2'];
-    for (const tier of tiers) {
-      const legacyCount =
-        tier === 'starter'
-          ? Math.max(1, Math.round(save.starterSets ?? 1))
-          : tier === 'kings1'
-            ? Math.max(0, Math.round(save.kings1Sets ?? 0))
-            : Math.max(0, Math.round(save.kings2Sets ?? 0));
+    const rawPieces = save.pieceCounts as Partial<Record<string, Partial<Record<GearPieceSlot, number>>>> | undefined;
+    for (const tier of ARMOR_SET_ORDER) {
+      const legacyTierKey = tier === 'lv1' ? 'starter' : tier === 'lv20' ? 'kings1' : tier === 'lv30' ? 'kings2' : null;
+      const tierSrc = rawPieces?.[tier] ?? (legacyTierKey ? rawPieces?.[legacyTierKey] : undefined);
+      const bundleCount = setCounts[tier] ?? 0;
       for (const piece of GEAR_PIECE_ORDER) {
-        const savedCnt = rawPieces?.[tier]?.[piece];
+        const savedCnt = tierSrc?.[piece];
         pieceCounts[tier][piece] =
           typeof savedCnt === 'number' && Number.isFinite(savedCnt)
-            ? Math.min(999, Math.max(tier === 'starter' && (piece === 'sword' || piece === 'bow') ? 1 : 0, Math.round(savedCnt)))
-            : legacyCount;
+            ? Math.min(999, Math.max(tier === 'lv1' && (piece === 'sword' || piece === 'bow') ? 1 : 0, Math.round(savedCnt)))
+            : bundleCount;
       }
     }
 
     const gearUpgradeLevels: GearUpgradeLevels = createInitialUpgradeLevels();
-    const rawUpgrades = save.gearUpgradeLevels as Partial<GearUpgradeLevels> | undefined;
-    for (const tier of tiers) {
+    const rawUpgrades = save.gearUpgradeLevels as Partial<Record<string, Partial<Record<GearPieceSlot, number>>>> | undefined;
+    for (const tier of ARMOR_SET_ORDER) {
+      const legacyTierKey = tier === 'lv1' ? 'starter' : tier === 'lv20' ? 'kings1' : tier === 'lv30' ? 'kings2' : null;
+      const tierSrc = rawUpgrades?.[tier] ?? (legacyTierKey ? rawUpgrades?.[legacyTierKey] : undefined);
       for (const piece of GEAR_PIECE_ORDER) {
-        const savedLv = rawUpgrades?.[tier]?.[piece];
+        const savedLv = tierSrc?.[piece];
         gearUpgradeLevels[tier][piece] =
           typeof savedLv === 'number' && Number.isFinite(savedLv)
             ? Math.min(MAX_UPGRADE_LEVEL, Math.max(0, Math.round(savedLv)))
@@ -3748,6 +3933,7 @@ export class FantasyGameEngine {
       hpPotions: Math.min(999, Math.max(0, Math.round(save.hpPotions ?? DEFAULT_INVENTORY.hpPotions))),
       expPotions: Math.min(999, Math.max(0, Math.round(save.expPotions ?? 0))),
       divineElixirs: Math.min(999, Math.max(0, Math.round(save.divineElixirs ?? DEFAULT_INVENTORY.divineElixirs))),
+      warpScrolls: Math.min(999, Math.max(0, Math.round(save.warpScrolls ?? DEFAULT_INVENTORY.warpScrolls))),
       manaShards: Math.min(9999, Math.max(0, Math.round(save.manaShards ?? 0))),
       ancientKeys: Math.min(9999, Math.max(0, Math.round(save.ancientKeys ?? 0))),
       magicScrolls: Math.min(9999, Math.max(0, Math.round(save.magicScrolls ?? 0))),
@@ -3759,32 +3945,27 @@ export class FantasyGameEngine {
       upgradeStonesSuper: Math.min(99999, Math.max(0, Math.round(save.upgradeStonesSuper ?? 0))),
       miningGloves: Math.min(999, Math.max(0, Math.round(save.miningGloves ?? 0))),
       miningGloveDurability: Math.min(100, Math.max(0, Math.round(save.miningGloveDurability ?? 0))),
-      starterSets: Math.min(999, Math.max(1, Math.round(save.starterSets ?? DEFAULT_INVENTORY.starterSets))),
-      kings1Sets: Math.min(999, Math.max(0, Math.round(save.kings1Sets ?? 0))),
-      kings2Sets: Math.min(999, Math.max(0, Math.round(save.kings2Sets ?? 0))),
+      setCounts,
       pieceCounts,
       gearUpgradeLevels,
     };
 
-    const candidateSet: ArmorSetTier = isValidArmorSetTier(save.equippedSet) ? save.equippedSet : 'starter';
+    const candidateSet: ArmorSetTier = normalizeArmorSetTier(save.equippedSet, 'lv1');
     const nextGear: EquippedGearMap = { ...DEFAULT_EQUIPPED_GEAR };
     const rawGear = save.equippedGear as Partial<Record<string, unknown>> | undefined;
     if (rawGear && typeof rawGear === 'object') {
       for (const piece of GEAR_PIECE_ORDER) {
-        const t = rawGear[piece];
-        if (isValidGearSlotTier(t)) {
-          if (t === 'none') {
-            nextGear[piece] = piece === 'sword' || piece === 'bow' ? 'starter' : 'none';
-          } else {
-            const hasPiece = (this.inventory.pieceCounts[t]?.[piece] ?? 0) > 0;
-            const meetsLv = this.playerLevel >= ARMOR_SET_DEFS[t].requiredLevel;
-            nextGear[piece] = hasPiece && meetsLv ? t : DEFAULT_EQUIPPED_GEAR[piece];
-          }
+        const t = normalizeGearSlotTier(rawGear[piece], DEFAULT_EQUIPPED_GEAR[piece]);
+        if (t === 'none') {
+          nextGear[piece] = piece === 'sword' || piece === 'bow' ? 'lv1' : 'none';
+        } else {
+          const hasPiece = (this.inventory.pieceCounts[t]?.[piece] ?? 0) > 0 || (this.inventory.setCounts[t] ?? 0) > 0;
+          const meetsLv = this.playerLevel >= ARMOR_SET_DEFS[t].requiredLevel;
+          nextGear[piece] = hasPiece && meetsLv ? t : DEFAULT_EQUIPPED_GEAR[piece];
         }
       }
-    } else if (candidateSet !== 'starter') {
-      const ownsCandidate =
-        candidateSet === 'kings1' ? this.inventory.kings1Sets > 0 : this.inventory.kings2Sets > 0;
+    } else if (candidateSet !== 'lv1') {
+      const ownsCandidate = (this.inventory.setCounts[candidateSet] ?? 0) > 0;
       const meetsReqLevel = this.playerLevel >= ARMOR_SET_DEFS[candidateSet].requiredLevel;
       if (ownsCandidate && meetsReqLevel) {
         for (const piece of GEAR_PIECE_ORDER) nextGear[piece] = candidateSet;
@@ -3839,6 +4020,17 @@ export class FantasyGameEngine {
     this.hudThrottle = 1;
   }
 
+  private cloneGearRecords<T extends GearPieceCounts | GearUpgradeLevels>(src: T): T {
+    return {
+      lv1: { ...src.lv1 },
+      lv10: { ...src.lv10 },
+      lv20: { ...src.lv20 },
+      lv30: { ...src.lv30 },
+      lv40: { ...src.lv40 },
+      lv50: { ...src.lv50 },
+    } as T;
+  }
+
   public getPlayerSaveSnapshot(
     userId: string,
     displayName?: string,
@@ -3861,6 +4053,7 @@ export class FantasyGameEngine {
       hpPotions: this.inventory.hpPotions,
       expPotions: this.inventory.expPotions,
       divineElixirs: this.inventory.divineElixirs,
+      warpScrolls: this.inventory.warpScrolls,
       manaShards: this.inventory.manaShards,
       ancientKeys: this.inventory.ancientKeys,
       magicScrolls: this.inventory.magicScrolls,
@@ -3872,19 +4065,9 @@ export class FantasyGameEngine {
       upgradeStonesSuper: this.inventory.upgradeStonesSuper,
       miningGloves: this.inventory.miningGloves,
       miningGloveDurability: this.inventory.miningGloveDurability,
-      starterSets: this.inventory.starterSets,
-      kings1Sets: this.inventory.kings1Sets,
-      kings2Sets: this.inventory.kings2Sets,
-      pieceCounts: {
-        starter: { ...this.inventory.pieceCounts.starter },
-        kings1: { ...this.inventory.pieceCounts.kings1 },
-        kings2: { ...this.inventory.pieceCounts.kings2 },
-      },
-      gearUpgradeLevels: {
-        starter: { ...this.inventory.gearUpgradeLevels.starter },
-        kings1: { ...this.inventory.gearUpgradeLevels.kings1 },
-        kings2: { ...this.inventory.gearUpgradeLevels.kings2 },
-      },
+      setCounts: { ...this.inventory.setCounts },
+      pieceCounts: this.cloneGearRecords(this.inventory.pieceCounts),
+      gearUpgradeLevels: this.cloneGearRecords(this.inventory.gearUpgradeLevels),
       equippedSet: this.equippedSet,
       equippedGear: { ...this.equippedGear },
       armorEquipped: this.character.armorEquipped,
@@ -4785,6 +4968,15 @@ export class FantasyGameEngine {
         !this.isPlayerDead &&
         Math.hypot(this.blacksmithNpc.position.x - this.charPos.x, this.blacksmithNpc.position.z - this.charPos.z) <= 3.85,
     );
+    for (let i = 0; i < this.villageNpcs.length; i++) {
+      this.villageNpcs[i].update(dt);
+    }
+    const shopNpc = this.villageNpcs.find((n) => n.kind === 'shopkeeper');
+    this.nearbyShopNpc = Boolean(
+      shopNpc &&
+        !this.isPlayerDead &&
+        Math.hypot(shopNpc.position.x - this.charPos.x, shopNpc.position.z - this.charPos.z) <= 3.85,
+    );
 
     // 4d-Mine. Update Crystal Mining & Auto-Mining Progress
     if (this.miningToastTimer > 0) {
@@ -5079,6 +5271,7 @@ export class FantasyGameEngine {
         currentMapName: this.mapData.name,
         nearbyPortal: this.nearbyPortal,
         nearbyBlacksmith: this.nearbyBlacksmith,
+        nearbyShopNpc: this.nearbyShopNpc,
         mining: {
           nearbyOreId: activeOre?.id ?? null,
           nearbyOreName: activeOre?.name ?? null,
@@ -5095,16 +5288,9 @@ export class FantasyGameEngine {
         },
         inventory: {
           ...this.inventory,
-          pieceCounts: {
-            starter: { ...this.inventory.pieceCounts.starter },
-            kings1: { ...this.inventory.pieceCounts.kings1 },
-            kings2: { ...this.inventory.pieceCounts.kings2 },
-          },
-          gearUpgradeLevels: {
-            starter: { ...this.inventory.gearUpgradeLevels.starter },
-            kings1: { ...this.inventory.gearUpgradeLevels.kings1 },
-            kings2: { ...this.inventory.gearUpgradeLevels.kings2 },
-          },
+          setCounts: { ...this.inventory.setCounts },
+          pieceCounts: this.cloneGearRecords(this.inventory.pieceCounts),
+          gearUpgradeLevels: this.cloneGearRecords(this.inventory.gearUpgradeLevels),
         },
         onlineCount: this.onlineCount,
         wsConnected: this.wsConnected,
@@ -5143,6 +5329,10 @@ export class FantasyGameEngine {
     this.guards.forEach((g) => g.dispose());
     this.blacksmithNpc?.dispose();
     this.blacksmithNpc = null;
+    for (let i = 0; i < this.villageNpcs.length; i++) {
+      this.villageNpcs[i].dispose();
+    }
+    this.villageNpcs.length = 0;
     this.world?.dispose();
     this.terrain?.geometry.dispose();
     (this.terrain?.material as THREE.Material | undefined)?.dispose();

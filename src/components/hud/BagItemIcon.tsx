@@ -1,5 +1,6 @@
 import React from 'react';
 import {
+  BAG_ITEM_DEFS,
   type BagItemId,
   getSetPieceIconPath,
   parseGearPieceItemId,
@@ -25,7 +26,7 @@ const EQUIP_ICON_PIECE: Partial<Record<BagItemId, SetPieceKey>> = {
 };
 
 export const BagItemIcon: React.FC<BagItemIconProps> = React.memo(
-  ({ itemId, equippedSet = 'starter', className = 'h-full w-full' }) => {
+  ({ itemId, equippedSet = 'lv1', className = 'h-full w-full' }) => {
     const parsedPiece = parseGearPieceItemId(itemId);
     if (parsedPiece) {
       return (
@@ -38,12 +39,11 @@ export const BagItemIcon: React.FC<BagItemIconProps> = React.memo(
       );
     }
 
-    if (itemId === 'set_starter' || itemId === 'set_kings1' || itemId === 'set_kings2') {
-      const tier: ArmorSetTier =
-        itemId === 'set_kings2' ? 'kings2' : itemId === 'set_kings1' ? 'kings1' : 'starter';
+    const fullSetTier = itemId.startsWith('set_') ? BAG_ITEM_DEFS[itemId]?.setTier : undefined;
+    if (fullSetTier) {
       return (
         <img
-          src={getSetPieceIconPath(tier, 'armor')}
+          src={getSetPieceIconPath(fullSetTier, 'armor')}
           alt=""
           draggable={false}
           className={`${className} select-none object-contain`}
@@ -108,6 +108,16 @@ export const BagItemIcon: React.FC<BagItemIconProps> = React.memo(
         return (
           <img
             src="/ui/drops/magic-scroll.webp"
+            alt=""
+            draggable={false}
+            className={`${className} select-none object-contain`}
+          />
+        );
+
+      case 'warp_scroll':
+        return (
+          <img
+            src="/ui/drops/warp-scroll.webp"
             alt=""
             draggable={false}
             className={`${className} select-none object-contain`}

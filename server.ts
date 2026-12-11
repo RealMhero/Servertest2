@@ -13,9 +13,9 @@ import {
 import {
   ARMOR_SET_DEFS,
   DEFAULT_EQUIPPED_GEAR,
-  isValidArmorSetTier,
-  isValidGearSlotTier,
   MONSTER_TIER_STATS,
+  normalizeArmorSetTier,
+  normalizeGearSlotTier,
   rollGearPieceDropForMonsterLevel,
   rollUpgradeStoneDrops,
   type ArmorSetTier,
@@ -102,14 +102,14 @@ function clampFinite(val: unknown, fallback: number, min: number, max: number): 
 function sanitizeGearMap(raw: unknown): EquippedGearMap {
   const src = raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : {};
   return {
-    helm: isValidGearSlotTier(src.helm) ? src.helm : DEFAULT_EQUIPPED_GEAR.helm,
-    armor: isValidGearSlotTier(src.armor) ? src.armor : DEFAULT_EQUIPPED_GEAR.armor,
-    arms: isValidGearSlotTier(src.arms) ? src.arms : DEFAULT_EQUIPPED_GEAR.arms,
-    boots: isValidGearSlotTier(src.boots) ? src.boots : DEFAULT_EQUIPPED_GEAR.boots,
-    ring: isValidGearSlotTier(src.ring) ? src.ring : DEFAULT_EQUIPPED_GEAR.ring,
-    neck: isValidGearSlotTier(src.neck) ? src.neck : DEFAULT_EQUIPPED_GEAR.neck,
-    sword: isValidGearSlotTier(src.sword) ? src.sword : DEFAULT_EQUIPPED_GEAR.sword,
-    bow: isValidGearSlotTier(src.bow) ? src.bow : DEFAULT_EQUIPPED_GEAR.bow,
+    helm: normalizeGearSlotTier(src.helm, DEFAULT_EQUIPPED_GEAR.helm),
+    armor: normalizeGearSlotTier(src.armor, DEFAULT_EQUIPPED_GEAR.armor),
+    arms: normalizeGearSlotTier(src.arms, DEFAULT_EQUIPPED_GEAR.arms),
+    boots: normalizeGearSlotTier(src.boots, DEFAULT_EQUIPPED_GEAR.boots),
+    ring: normalizeGearSlotTier(src.ring, DEFAULT_EQUIPPED_GEAR.ring),
+    neck: normalizeGearSlotTier(src.neck, DEFAULT_EQUIPPED_GEAR.neck),
+    sword: normalizeGearSlotTier(src.sword, DEFAULT_EQUIPPED_GEAR.sword),
+    bow: normalizeGearSlotTier(src.bow, DEFAULT_EQUIPPED_GEAR.bow),
   };
 }
 
@@ -117,7 +117,7 @@ function sanitizePlayerState(id: string, raw: Partial<NetworkPlayerState>, prevM
   const mapId = typeof raw.mapId === 'string' && WORLD_MAPS_REGISTRY[raw.mapId] ? raw.mapId : prevMapId ?? ACTIVE_MAP_ID;
   const maxHp = Math.max(100, Math.min(500000, Math.round(clampFinite(raw.maxHp, 160, 100, 500000))));
   const hp = Math.max(0, Math.min(maxHp, Math.round(clampFinite(raw.hp, maxHp, 0, maxHp))));
-  const equippedSet: ArmorSetTier = isValidArmorSetTier(raw.equippedSet) ? raw.equippedSet : 'starter';
+  const equippedSet: ArmorSetTier = normalizeArmorSetTier(raw.equippedSet, 'lv1');
   return {
     id,
     name:
@@ -332,7 +332,12 @@ function spawnDropOnMap(
   amount: number,
   x: number,
   z: number,
-  opts?: { gearTier?: ArmorSetTier; gearPiece?: NetworkWorldDrop['gearPiece']; ownerHintId?: string },
+  opts?: {
+    gearTier?: ArmorSetTier;
+    gearPiece?: NetworkWorldDrop['gearPiece'];
+    upgradePlus?: number;
+    ownerHintId?: string;
+  },
 ): void {
   const angle = Math.random() * Math.PI * 2;
   const jitter = kind === 'gold' ? 0.55 : 0.95;
@@ -345,6 +350,7 @@ function spawnDropOnMap(
     amount,
     gearTier: opts?.gearTier,
     gearPiece: opts?.gearPiece,
+    upgradePlus: opts?.upgradePlus,
     x: Math.round(dx * 100) / 100,
     y: Math.round((groundHeightAt(dx, dz, inst.mapData.biome) + 0.15) * 100) / 100,
     z: Math.round(dz * 100) / 100,
@@ -906,11 +912,12 @@ async function startServer(): Promise<void> {
             spawnDropOnMap(inst, 'gear_piece', 1, m.x, m.z, {
               gearTier: pieceDrop.tier,
               gearPiece: pieceDrop.piece,
+              upgradePlus: pieceDrop.upgradePlus,
               ownerHintId: conn.id,
             });
             const def = ARMOR_SET_DEFS[pieceDrop.tier];
             emitSystemChat(
-              `[แรร์ดรอป] ${conn.player.name} พิชิต ${m.stats.name} Lv.${m.stats.level} ดรอปชิ้นส่วน ${def.shortName} (Lv.${def.requiredLevel}+) ลงบนพื้น!`,
+              `[แรร์ดรอป] ${conn.player.name} พิชิต ${m.stats.name} Lv.${m.stats.level} ดรอปชิ้นส่วน ${def.shortName} +${pieceDrop.upgradePlus} (Lv.${def.requiredLevel}+) ลงบนพื้น!`,
               inst.mapData.mapId,
             );
           } else if (m.stats.isBoss) {

@@ -50,11 +50,11 @@ export const PlayerStatusFrame: React.FC<PlayerStatusFrameProps> = React.memo(({
   playerMaxHp,
   playerExp,
   playerExpToNext,
-  playerAtk,
-  playerDef,
-  monstersSlain,
-  bossesSlain = 0,
-  highestDamage,
+  playerAtk: _playerAtk,
+  playerDef: _playerDef,
+  monstersSlain: _monstersSlain,
+  bossesSlain: _bossesSlain = 0,
+  highestDamage: _highestDamage,
   isDivine,
 }) => {
   const hpPct = Math.max(0, Math.min(100, (playerHp / Math.max(1, playerMaxHp)) * 100));
@@ -140,24 +140,6 @@ export const PlayerStatusFrame: React.FC<PlayerStatusFrameProps> = React.memo(({
         </div>
       </div>
 
-      {/* Compact Battle Stats Strip tucked cleanly beneath bars */}
-      <div className="pointer-events-none -mt-1 ml-[28%] flex w-[70%] items-center justify-between gap-1 rounded border border-amber-500/35 bg-stone-950/88 px-2 py-0.5 text-[clamp(6.5px,0.72vw,9px)] font-bold shadow-md">
-        <span title="พลังโจมตี (ATK)" className="text-amber-200 tabular-nums">
-          ATK {playerAtk}
-        </span>
-        <span title="พลังป้องกัน (DEF)" className="text-sky-200 tabular-nums">
-          DEF {playerDef}
-        </span>
-        <span title="สังหารมอนสเตอร์" className="text-rose-200 tabular-nums">
-          ฆ่า {monstersSlain}
-        </span>
-        <span title="บอสที่พิชิต" className="text-cyan-200 tabular-nums">
-          บอส {bossesSlain}
-        </span>
-        <span title="ดาเมจสูงสุด" className="text-yellow-200 tabular-nums">
-          MAX {highestDamage}
-        </span>
-      </div>
     </div>
   );
 });
@@ -276,11 +258,20 @@ export const LootDropBanner: React.FC<{ popup: LootDropPopup | null }> = React.m
   if (!popup) return null;
   const setDef = ARMOR_SET_DEFS[popup.setTier];
   const borderClass =
-    popup.setTier === 'kings2'
-      ? 'border-sky-300/85 shadow-[0_10px_28px_rgba(56,189,248,0.45)]'
-      : popup.setTier === 'kings1'
-        ? 'border-amber-300/85 shadow-[0_10px_28px_rgba(251,191,36,0.45)]'
-        : 'border-slate-300/75 shadow-[0_8px_22px_rgba(0,0,0,0.7)]';
+    popup.setTier === 'lv50'
+      ? 'border-rose-400/90 shadow-[0_10px_28px_rgba(244,63,94,0.48)]'
+      : popup.setTier === 'lv40'
+        ? 'border-amber-300/90 shadow-[0_10px_28px_rgba(251,191,36,0.48)]'
+        : popup.setTier === 'lv30'
+          ? 'border-purple-300/85 shadow-[0_10px_28px_rgba(192,132,252,0.42)]'
+          : popup.setTier === 'lv20'
+            ? 'border-sky-300/85 shadow-[0_10px_28px_rgba(56,189,248,0.42)]'
+            : popup.setTier === 'lv10'
+              ? 'border-emerald-300/80 shadow-[0_8px_24px_rgba(134,239,172,0.35)]'
+              : 'border-slate-300/75 shadow-[0_8px_22px_rgba(0,0,0,0.7)]';
+
+  const isHighTierChest =
+    popup.setTier === 'lv30' || popup.setTier === 'lv40' || popup.setTier === 'lv50';
 
   return (
     <div className="pointer-events-none fixed left-1/2 top-[clamp(66px,12dvh,106px)] z-20 -translate-x-1/2">
@@ -288,7 +279,7 @@ export const LootDropBanner: React.FC<{ popup: LootDropPopup | null }> = React.m
         className={`flex items-center gap-2.5 rounded-xl border bg-stone-950/92 px-3 py-1.5 text-amber-50 ${borderClass}`}
       >
         <img
-          src={popup.setTier === 'kings2' ? '/ui/drops/chest-open.webp' : '/ui/drops/chest-closed.webp'}
+          src={isHighTierChest ? '/ui/drops/chest-open.webp' : '/ui/drops/chest-closed.webp'}
           alt=""
           draggable={false}
           className="h-9 w-9 shrink-0 object-contain drop-shadow-[0_2px_6px_rgba(251,191,36,0.5)]"
@@ -300,9 +291,14 @@ export const LootDropBanner: React.FC<{ popup: LootDropPopup | null }> = React.m
           className="h-9 w-9 shrink-0 rounded border border-amber-400/40 bg-stone-900 object-contain p-0.5"
         />
         <div className="min-w-0">
-          <div className="flex items-center gap-1 text-[11px] font-extrabold text-amber-200 sm:text-xs">
+          <div className="flex items-center gap-1.5 text-[11px] font-extrabold text-amber-200 sm:text-xs">
             <Sparkles className="h-3.5 w-3.5 shrink-0 text-amber-300" aria-hidden="true" />
             <span className="whitespace-nowrap">ได้รับแรร์ไอเทม: {popup.nameTh}</span>
+            {popup.upgradePlus !== undefined && popup.upgradePlus > 0 && (
+              <span className="rounded bg-amber-400 px-1.5 py-0.5 text-[10px] font-black leading-none text-stone-950">
+                +{popup.upgradePlus}
+              </span>
+            )}
           </div>
           <div className="text-[10px] font-semibold text-amber-100/80">
             เลเวลกำหนด Lv.{popup.requiredLevel}+ · เปิดกระเป๋า (B) เพื่อสวมใส่ ({setDef.shortName})

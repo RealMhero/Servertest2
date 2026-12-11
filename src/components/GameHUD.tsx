@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { Hammer, Pickaxe, Sparkles, Users } from 'lucide-react';
+import { Hammer, Pickaxe, ShoppingBag, Sparkles, Users } from 'lucide-react';
 import type { AtmosphereMode, CameraPreset, HudSnapshot } from '../game/GameEngine';
 import type { WeaponMode } from '../game/character';
 import type { BagItemId } from '../game/inventory';
@@ -69,9 +69,12 @@ export interface GameHUDProps {
   onUseItem: (itemId: BagItemId) => boolean;
   onEquipArmorSet: (tier: ArmorSetTier) => { ok: boolean; message: string };
   onEquipGearPiece: (piece: GearPieceSlot, tier: GearSlotTier) => { ok: boolean; message: string };
-  onBuyShopItem: (itemId: 'hp_potion' | 'divine_elixir' | 'mining_gloves') => boolean;
+  onBuyShopItem: (itemId: 'hp_potion' | 'divine_elixir' | 'warp_scroll' | 'mining_gloves') => boolean;
+  onBuyShopGear: (tier: ArmorSetTier, target: GearPieceSlot | 'full_set') => { ok: boolean; message: string };
   onSellInventoryItem: (itemId: BagItemId, sellAll?: boolean) => boolean;
   onOpenBlacksmith: () => void;
+  openShopCounter?: number;
+  onOpenShop: () => void;
   onStartMining: () => void;
   onToggleAutoMining: () => void;
   onToggleMute: () => void;
@@ -90,7 +93,7 @@ const TOP_RIGHT_STRIP: ReadonlyArray<{
   { id: 'character', label: 'ข้อมูลตัวละคร', iconSrc: '/ui/menu-knight.webp' },
   { id: 'skills', label: 'สกิล', iconSrc: '/ui/menu-skills.webp' },
   { id: 'quests', label: 'ภารกิจ', iconSrc: '/ui/menu-quests.webp' },
-  { id: 'shop', label: 'ร้านค้า', iconSrc: '/ui/menu-shop.webp' },
+  { id: 'shop', label: 'ร้านค้า Cash', iconSrc: '/ui/menu-shop.webp' },
   { id: 'rank', label: 'เกียรติยศ', iconSrc: '/ui/menu-rank.webp' },
   { id: 'settings', label: 'ตั้งค่า', iconSrc: '/ui/gear-btn.webp' },
 ];
@@ -126,8 +129,11 @@ export const GameHUD: React.FC<GameHUDProps> = React.memo(({
   onEquipArmorSet,
   onEquipGearPiece,
   onBuyShopItem,
+  onBuyShopGear,
   onSellInventoryItem,
   onOpenBlacksmith,
+  openShopCounter = 0,
+  onOpenShop,
   onStartMining,
   onToggleAutoMining,
   onToggleMute,
@@ -140,6 +146,15 @@ export const GameHUD: React.FC<GameHUDProps> = React.memo(({
   const [bagOpen, setBagOpen] = useState(false);
   const [characterOpen, setCharacterOpen] = useState(false);
   const [knightModalTab, setKnightModalTab] = useState<KnightMenuTab | null>(null);
+
+  useEffect(() => {
+    if (openShopCounter > 0) {
+      setSettingsOpen(false);
+      setBagOpen(false);
+      setCharacterOpen(false);
+      setKnightModalTab('npc_shop');
+    }
+  }, [openShopCounter]);
 
   const closeSettings = useCallback(() => setSettingsOpen(false), []);
   const closeBag = useCallback(() => setBagOpen(false), []);
@@ -268,7 +283,7 @@ export const GameHUD: React.FC<GameHUDProps> = React.memo(({
           onWeaponModeChange={onWeaponModeChange}
           onOpenShop={() => {
             setBagOpen(false);
-            setKnightModalTab('shop');
+            setKnightModalTab('npc_shop');
           }}
         />
       )}
@@ -328,6 +343,7 @@ export const GameHUD: React.FC<GameHUDProps> = React.memo(({
             setBagOpen(true);
           }}
           onBuyItem={onBuyShopItem}
+          onBuyGear={onBuyShopGear}
           onSellItem={onSellInventoryItem}
         />
       )}
@@ -475,6 +491,23 @@ export const GameHUD: React.FC<GameHUDProps> = React.memo(({
           >
             <Hammer className="h-4 w-4 text-amber-300" aria-hidden="true" />
             <span>คุยกับช่างตีเหล็ก [E]</span>
+          </button>
+        </div>
+      )}
+
+      {/* Nearby Shopkeeper NPC Prompt */}
+      {hud.nearbyShopNpc && !portalTransition.active && (
+        <div
+          className="pointer-events-auto relative z-30 mx-auto my-auto flex justify-center"
+          onPointerDown={(e) => e.stopPropagation()}
+        >
+          <button
+            type="button"
+            onClick={onOpenShop}
+            className="knight-btn inline-flex items-center gap-2 rounded-xl border border-sky-300/85 bg-stone-950/92 px-4 py-2 text-xs font-extrabold text-sky-100 shadow-[0_8px_24px_rgba(56,189,248,0.35)] hover:brightness-110 sm:text-sm"
+          >
+            <ShoppingBag className="h-4 w-4 text-sky-300" aria-hidden="true" />
+            <span>คุยกับร้านค้าจิปาถะ [E]</span>
           </button>
         </div>
       )}

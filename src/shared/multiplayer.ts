@@ -94,6 +94,7 @@ export interface NetworkWorldDrop {
   amount: number;
   gearTier?: ArmorSetTier;
   gearPiece?: GearPieceSlot;
+  upgradePlus?: number;
   x: number;
   y: number;
   z: number;

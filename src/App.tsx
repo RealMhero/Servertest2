@@ -25,6 +25,7 @@ import {
 import { preloadBlacksmithNpcModel } from './game/blacksmithNpc';
 import { preloadCharacterGlbModels } from './game/character/glbModels';
 import { preloadVillageGuardModel } from './game/villageGuard';
+import { preloadVillageNpcModels } from './game/villageNpcs';
 import { preloadAllMonsterGlbModels } from './game/monsterGlbModels';
 import { preloadTreeGlbModel } from './game/world/treeModel';
 import type { WeaponMode } from './game/character';
@@ -57,6 +58,8 @@ import { RotateCw, Smartphone } from 'lucide-react';
 import type { ChatChannel, ChatMessage } from './shared/multiplayer';
 import {
   type ArmorSetTier,
+  createInitialPieceCounts,
+  createInitialUpgradeLevels,
   DEFAULT_EQUIPPED_GEAR,
   type GearPieceSlot,
   type GearSlotTier,
@@ -106,7 +109,7 @@ const INITIAL_HUD: HudSnapshot = {
   comboStep: 0,
   weaponMode: 'sword',
   armorEquipped: true,
-  equippedSet: 'starter',
+  equippedSet: 'lv1',
   equippedGear: { ...DEFAULT_EQUIPPED_GEAR },
   weaponUpgradeTier: 0,
   armorButterflyTier: 0,
@@ -127,6 +130,7 @@ const INITIAL_HUD: HudSnapshot = {
   currentMapName: getFallbackWorldMap(ACTIVE_MAP_ID).name,
   nearbyPortal: null,
   nearbyBlacksmith: false,
+  nearbyShopNpc: false,
   mining: {
     nearbyOreId: null,
     nearbyOreName: null,
@@ -138,7 +142,12 @@ const INITIAL_HUD: HudSnapshot = {
     gloveDurability: 0,
     toast: null,
   },
-  inventory: { ...DEFAULT_INVENTORY },
+  inventory: {
+    ...DEFAULT_INVENTORY,
+    setCounts: { ...DEFAULT_INVENTORY.setCounts },
+    pieceCounts: createInitialPieceCounts(1),
+    gearUpgradeLevels: createInitialUpgradeLevels(),
+  },
   onlineCount: 1,
   wsConnected: false,
   perf: {
@@ -266,6 +275,7 @@ export function App() {
   const [portraitBlocked, setPortraitBlocked] = useState(false);
   const [mapPreparing, setMapPreparing] = useState(false);
   const [blacksmithOpen, setBlacksmithOpen] = useState(false);
+  const [shopOpenCounter, setShopOpenCounter] = useState(0);
 
   useEffect(() => {
     armorEquippedRef.current = hud.armorEquipped;
@@ -302,10 +312,11 @@ export function App() {
     );
 
     const gearDigest = JSON.stringify(snap.equippedGear ?? {});
+    const setsDigest = JSON.stringify(snap.setCounts ?? {});
     const piecesDigest = JSON.stringify(snap.pieceCounts ?? {});
     const upgradesDigest = JSON.stringify(snap.gearUpgradeLevels ?? {});
     const prefsDigest = JSON.stringify(snap.preferences ?? {});
-    const digest = `${snap.displayName}|${snap.level}|${snap.exp}|${snap.monstersSlain}|${snap.bossesSlain}|${snap.manaHits}|${snap.highestDamage}|${snap.gold}|${snap.hpPotions}|${snap.expPotions}|${snap.divineElixirs}|${snap.manaShards}|${snap.ancientKeys}|${snap.magicScrolls}|${snap.beastTrophies}|${snap.bossCores}|${snap.crystalSeals}|${snap.upgradeStonesNormal}|${snap.upgradeStonesHigh}|${snap.upgradeStonesSuper}|${snap.miningGloves}|${snap.miningGloveDurability}|${snap.starterSets}|${snap.kings1Sets}|${snap.kings2Sets}|${snap.equippedSet}|${snap.armorEquipped}|${snap.weaponMode}|${snap.isTransformed ? 1 : 0}|${prefsDigest}|${gearDigest}|${piecesDigest}|${upgradesDigest}|${snap.lastMapId}|${snap.lastPosX}|${snap.lastPosZ}|${snap.lastYaw}|${snap.playerHp}`;
+    const digest = `${snap.displayName}|${snap.level}|${snap.exp}|${snap.monstersSlain}|${snap.bossesSlain}|${snap.manaHits}|${snap.highestDamage}|${snap.gold}|${snap.hpPotions}|${snap.expPotions}|${snap.divineElixirs}|${snap.warpScrolls}|${snap.manaShards}|${snap.ancientKeys}|${snap.magicScrolls}|${snap.beastTrophies}|${snap.bossCores}|${snap.crystalSeals}|${snap.upgradeStonesNormal}|${snap.upgradeStonesHigh}|${snap.upgradeStonesSuper}|${snap.miningGloves}|${snap.miningGloveDurability}|${setsDigest}|${snap.equippedSet}|${snap.armorEquipped}|${snap.weaponMode}|${snap.isTransformed ? 1 : 0}|${prefsDigest}|${gearDigest}|${piecesDigest}|${upgradesDigest}|${snap.lastMapId}|${snap.lastPosX}|${snap.lastPosZ}|${snap.lastYaw}|${snap.playerHp}`;
     if (!force && digest === lastSavedDigestRef.current) return true;
 
     const now = Date.now();
@@ -430,6 +441,12 @@ export function App() {
             }
           }, onModelBytes),
           preloadVillageGuardModel((_frac, label) => {
+            if (!cancelled) {
+              activeStageLabel = label;
+              flushProgress(true);
+            }
+          }, onModelBytes),
+          preloadVillageNpcModels((_frac, label) => {
             if (!cancelled) {
               activeStageLabel = label;
               flushProgress(true);
@@ -643,6 +660,7 @@ export function App() {
     hud.inventory.hpPotions,
     hud.inventory.expPotions,
     hud.inventory.divineElixirs,
+    hud.inventory.warpScrolls,
     hud.inventory.manaShards,
     hud.inventory.ancientKeys,
     hud.inventory.magicScrolls,
@@ -654,9 +672,7 @@ export function App() {
     hud.inventory.upgradeStonesSuper,
     hud.inventory.miningGloves,
     hud.inventory.miningGloveDurability,
-    hud.inventory.starterSets,
-    hud.inventory.kings1Sets,
-    hud.inventory.kings2Sets,
+    hud.inventory.setCounts,
     hud.inventory.pieceCounts,
     hud.inventory.gearUpgradeLevels,
     hud.equippedSet,
@@ -829,6 +845,90 @@ export function App() {
     };
   }, [handleOpenBlacksmith, engineReady]);
 
+  const handleOpenShop = useCallback(() => {
+    setBlacksmithOpen(false);
+    setShopOpenCounter((n) => n + 1);
+  }, []);
+
+  useEffect(() => {
+    engineRef.current?.setOnShopInteract(() => {
+      handleOpenShop();
+    });
+    return () => {
+      engineRef.current?.setOnShopInteract(undefined);
+    };
+  }, [handleOpenShop, engineReady]);
+
+  const handleWarpToVillage = useCallback((): boolean => {
+    const engine = engineRef.current;
+    if (!engine || mapWarpBusyRef.current) return false;
+
+    if (engine.getCurrentMapId() === VILLAGE_MAP_ID) {
+      engine.resetCharacterPosition();
+      flushPlayerProgress(true);
+      return true;
+    }
+
+    mapWarpBusyRef.current = true;
+    const villageMeta = getFallbackWorldMap(VILLAGE_MAP_ID);
+    setPortalTransition({
+      active: true,
+      targetMapId: VILLAGE_MAP_ID,
+      targetMapName: villageMeta.name,
+      targetBiome: villageMeta.biome,
+      progressPct: 14,
+      statusLabel: `กำลังใช้ใบวาร์ปกลับสู่ "${villageMeta.name}"...`,
+    });
+
+    void (async () => {
+      try {
+        const res = await loadWorldMapForPortal(VILLAGE_MAP_ID, (pct, statusLabel) => {
+          setPortalTransition((prev) => ({
+            ...prev,
+            progressPct: pct,
+            statusLabel,
+          }));
+        });
+        setMapData(res.mapData);
+        setMapSource(res.source);
+
+        await engine.transitionToMap(
+          res.mapData,
+          res.mapData.playerSpawn,
+          yieldToBrowserFrame,
+          (pct, statusLabel) => {
+            setPortalTransition((prev) => ({
+              ...prev,
+              targetMapId: res.mapData.mapId,
+              targetMapName: res.mapData.name,
+              targetBiome: res.mapData.biome,
+              progressPct: pct,
+              statusLabel,
+            }));
+          },
+        );
+        flushPlayerProgress(true);
+      } catch (err) {
+        console.error('Warp scroll failed:', err);
+        engine.setPortalTransitionBusy(false);
+      } finally {
+        setTimeout(() => {
+          setPortalTransition(IDLE_PORTAL_TRANSITION);
+          mapWarpBusyRef.current = false;
+        }, 280);
+      }
+    })();
+
+    return true;
+  }, [flushPlayerProgress]);
+
+  useEffect(() => {
+    engineRef.current?.setOnWarpToVillage(handleWarpToVillage);
+    return () => {
+      engineRef.current?.setOnWarpToVillage(undefined);
+    };
+  }, [handleWarpToVillage, engineReady]);
+
   // Fullscreen status sync
   useEffect(() => {
     const syncFs = () => setIsFullscreen(Boolean(document.fullscreenElement));
@@ -997,11 +1097,25 @@ export function App() {
     }
     return ok;
   }, [flushPlayerProgress]);
-  const handleBuyShopItem = useCallback((itemId: 'hp_potion' | 'divine_elixir' | 'mining_gloves') => {
-    const ok = engineRef.current?.buyShopItem(itemId, 1) ?? false;
-    if (ok) flushPlayerProgress(true);
-    return ok;
-  }, [flushPlayerProgress]);
+  const handleBuyShopItem = useCallback(
+    (itemId: 'hp_potion' | 'divine_elixir' | 'warp_scroll' | 'mining_gloves') => {
+      const ok = engineRef.current?.buyShopItem(itemId, 1) ?? false;
+      if (ok) flushPlayerProgress(true);
+      return ok;
+    },
+    [flushPlayerProgress],
+  );
+  const handleBuyShopGear = useCallback(
+    (tier: ArmorSetTier, target: GearPieceSlot | 'full_set') => {
+      const res = engineRef.current?.buyShopGear(tier, target) ?? {
+        ok: false,
+        message: 'ยังไม่พร้อมซื้อสินค้า',
+      };
+      if (res.ok) flushPlayerProgress(true);
+      return res;
+    },
+    [flushPlayerProgress],
+  );
   const handleExtractStones = useCallback(
     (kind: UpgradeStoneType, batchCount = 1): ExtractStonesResult => {
       const res = engineRef.current?.extractUpgradeStones(kind, batchCount) ?? {
@@ -1151,8 +1265,11 @@ export function App() {
           onEquipArmorSet={handleEquipArmorSet}
           onEquipGearPiece={handleEquipGearPiece}
           onBuyShopItem={handleBuyShopItem}
+          onBuyShopGear={handleBuyShopGear}
           onSellInventoryItem={handleSellInventoryItem}
           onOpenBlacksmith={handleOpenBlacksmith}
+          openShopCounter={shopOpenCounter}
+          onOpenShop={handleOpenShop}
           onStartMining={handleStartMining}
           onToggleAutoMining={handleToggleAutoMining}
           onToggleMute={handleToggleMute}

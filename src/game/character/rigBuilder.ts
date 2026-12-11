@@ -159,7 +159,7 @@ export function buildCharacterRig(
   // SKELETAL TRANSFORM HIERARCHY (Drives GLB SkinnedMeshes + Weapon Sockets)
   // =========================================================================
   const pelvis = new THREE.Group();
-  pelvis.position.set(0, 0.95, 0);
+  pelvis.position.set(0, 0.94, 0);
   group.add(pelvis);
 
   const leftTasset = new THREE.Group();
@@ -198,15 +198,15 @@ export function buildCharacterRig(
 
   const buildArmSocket = (side: -1 | 1) => {
     const shoulder = new THREE.Group();
-    shoulder.position.set(side * 0.232, 0.238, 0);
+    shoulder.position.set(side * 0.240, 0.180, -0.010);
     chest.add(shoulder);
 
     const elbow = new THREE.Group();
-    elbow.position.set(0, -0.275, 0);
+    elbow.position.set(0, -0.265, 0);
     shoulder.add(elbow);
 
     const wrist = new THREE.Group();
-    wrist.position.set(0, -0.255, 0);
+    wrist.position.set(0, -0.350, 0.025);
     elbow.add(wrist);
 
     const fingers = new THREE.Group();
@@ -214,7 +214,7 @@ export function buildCharacterRig(
     wrist.add(fingers);
 
     const thumb = new THREE.Group();
-    thumb.position.set(side * -0.012, -0.032, 0.038);
+    thumb.position.set(side * -0.012, -0.048, 0.032);
     wrist.add(thumb);
 
     return { shoulder, elbow, wrist, fingers, thumb };
@@ -225,15 +225,15 @@ export function buildCharacterRig(
 
   const buildLegSocket = (side: -1 | 1) => {
     const hip = new THREE.Group();
-    hip.position.set(side * 0.104, -0.04, 0);
+    hip.position.set(side * 0.104, -0.02, 0);
     pelvis.add(hip);
 
     const knee = new THREE.Group();
-    knee.position.set(0, -0.42, 0);
+    knee.position.set(0, -0.46, 0);
     hip.add(knee);
 
     const ankle = new THREE.Group();
-    ankle.position.set(0, -0.405, 0);
+    ankle.position.set(0, -0.40, 0);
     knee.add(ankle);
 
     return { hip, knee, ankle };
@@ -265,7 +265,7 @@ export function buildCharacterRig(
   // WEAPONS: BROADSWORD & HEATER SHIELD
   // =========================================================================
   const swordGroup = new THREE.Group();
-  swordGroup.position.set(-0.006, -0.058, 0.012);
+  swordGroup.position.set(-0.004, -0.082, 0.010);
   swordGroup.rotation.set(Math.PI * 0.46, 0, 0);
   rightArm.wrist.add(swordGroup);
 
@@ -328,7 +328,7 @@ export function buildCharacterRig(
   group.add(slashLight);
 
   const shieldGroup = new THREE.Group();
-  shieldGroup.position.set(-0.088, -0.175, 0.028);
+  shieldGroup.position.set(-0.072, -0.175, 0.018);
   shieldGroup.rotation.set(0.12, -Math.PI * 0.48, 0.08);
   leftArm.elbow.add(shieldGroup);
 
@@ -403,7 +403,7 @@ export function buildCharacterRig(
   // KNIGHTLY RECURVE BOW + STRING + NOCKED ARROW + QUIVER
   // =========================================================================
   const bowGroup = new THREE.Group();
-  bowGroup.position.set(0.0, -0.052, 0.024);
+  bowGroup.position.set(0.0, -0.082, 0.012);
   bowGroup.rotation.set(Math.PI * 0.5, 0, 0);
   leftArm.wrist.add(bowGroup);
 
@@ -485,7 +485,7 @@ export function buildCharacterRig(
   bowGroup.add(nockedArrow);
 
   const quiverGroup = new THREE.Group();
-  quiverGroup.position.set(-0.115, 0.17, -0.205);
+  quiverGroup.position.set(-0.115, 0.145, -0.195);
   quiverGroup.rotation.set(0.18, 0, -0.36);
   chest.add(quiverGroup);
 
@@ -605,7 +605,7 @@ export function buildCharacterRig(
   seraphicSwordMeshes.push(sSwordGroup);
 
   const leftSwordGroup = new THREE.Group();
-  leftSwordGroup.position.set(0.006, -0.058, 0.012);
+  leftSwordGroup.position.set(0.004, -0.082, 0.010);
   leftSwordGroup.rotation.set(Math.PI * 0.46, 0, 0);
   leftArm.wrist.add(leftSwordGroup);
   const leftSeraphSword = buildSeraphLightningSword(1.75);
@@ -931,12 +931,12 @@ export function buildCharacterRig(
 
   // +13 Small natural lightning rotating around active hand
   const handLightningRightGroup = new THREE.Group();
-  handLightningRightGroup.position.set(0, -0.04, 0.01);
+  handLightningRightGroup.position.set(0, -0.082, 0.012);
   handLightningRightGroup.visible = false;
   rightArm.wrist.add(handLightningRightGroup);
 
   const handLightningLeftGroup = new THREE.Group();
-  handLightningLeftGroup.position.set(0, -0.04, 0.01);
+  handLightningLeftGroup.position.set(0, -0.082, 0.012);
   handLightningLeftGroup.visible = false;
   leftArm.wrist.add(handLightningLeftGroup);
 

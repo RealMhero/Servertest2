@@ -23,6 +23,7 @@ import { sanitizePlayerPreferences } from '../game/settings';
 import { DEFAULT_INVENTORY } from '../game/inventory';
 import {
   ARMOR_SET_DEFS,
+  ARMOR_SET_ORDER,
   type ArmorSetTier,
   clampUpgradeLevel,
   createInitialPieceCounts,
@@ -33,9 +34,9 @@ import {
   type GearPieceCounts,
   type GearUpgradeLevels,
   getDominantArmorTier,
-  isValidArmorSetTier,
-  isValidGearSlotTier,
   MAX_PLAYER_LEVEL,
+  normalizeArmorSetTier,
+  normalizeGearSlotTier,
 } from '../game/progression';
 import {
   auth,
@@ -363,22 +364,55 @@ function clampCoord(val: unknown, fallback: number, min: number, max: number): n
   return round2(Math.min(max, Math.max(min, n)));
 }
 
+const LEGACY_TIER_ALIAS: ReadonlyArray<{ legacy: string; tier: ArmorSetTier }> = [
+  { legacy: 'starter', tier: 'lv1' },
+  { legacy: 'kings1', tier: 'lv20' },
+  { legacy: 'kings2', tier: 'lv30' },
+];
+
+function sanitizeSetCounts(raw: Record<string, unknown>): Record<ArmorSetTier, number> {
+  const out: Record<ArmorSetTier, number> = {
+    lv1: Math.min(999, Math.max(1, Math.round(typeof raw.starterSets === 'number' ? raw.starterSets : DEFAULT_INVENTORY.setCounts.lv1))),
+    lv10: 0,
+    lv20: Math.min(999, Math.max(0, Math.round(typeof raw.kings1Sets === 'number' ? raw.kings1Sets : 0))),
+    lv30: Math.min(999, Math.max(0, Math.round(typeof raw.kings2Sets === 'number' ? raw.kings2Sets : 0))),
+    lv40: 0,
+    lv50: 0,
+  };
+  const src = raw.setCounts && typeof raw.setCounts === 'object' ? (raw.setCounts as Record<string, unknown>) : null;
+  if (src) {
+    for (const tier of ARMOR_SET_ORDER) {
+      const val = src[tier];
+      if (typeof val === 'number' && Number.isFinite(val)) {
+        out[tier] = Math.min(999, Math.max(tier === 'lv1' ? 1 : 0, Math.round(val)));
+      }
+    }
+  }
+  return out;
+}
+
 function sanitizePieceCounts(
   raw: unknown,
-  legacyCounts: Record<ArmorSetTier, number>,
+  setCounts: Record<ArmorSetTier, number>,
 ): GearPieceCounts {
   const out = createInitialPieceCounts(1);
   const src = raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : {};
-  const tiers: ArmorSetTier[] = ['starter', 'kings1', 'kings2'];
-  for (const tier of tiers) {
-    const tierRaw = src[tier] && typeof src[tier] === 'object' ? (src[tier] as Record<string, unknown>) : null;
+
+  for (const tier of ARMOR_SET_ORDER) {
+    const alias = LEGACY_TIER_ALIAS.find((a) => a.tier === tier);
+    const tierRawObj =
+      src[tier] && typeof src[tier] === 'object'
+        ? (src[tier] as Record<string, unknown>)
+        : alias && src[alias.legacy] && typeof src[alias.legacy] === 'object'
+          ? (src[alias.legacy] as Record<string, unknown>)
+          : null;
     for (const piece of GEAR_PIECE_ORDER) {
-      const val = tierRaw?.[piece];
-      const minWeapon = tier === 'starter' && (piece === 'sword' || piece === 'bow') ? 1 : 0;
+      const val = tierRawObj?.[piece];
+      const minWeapon = tier === 'lv1' && (piece === 'sword' || piece === 'bow') ? 1 : 0;
       if (typeof val === 'number' && Number.isFinite(val)) {
         out[tier][piece] = Math.min(999, Math.max(minWeapon, Math.round(val)));
       } else {
-        out[tier][piece] = Math.min(999, Math.max(minWeapon, legacyCounts[tier]));
+        out[tier][piece] = Math.min(999, Math.max(minWeapon, setCounts[tier] ?? 0));
       }
     }
   }
@@ -389,9 +423,14 @@ function sanitizeUpgradeLevels(raw: unknown): GearUpgradeLevels {
   const out = createInitialUpgradeLevels();
   if (!raw || typeof raw !== 'object') return out;
   const src = raw as Record<string, unknown>;
-  const tiers: ArmorSetTier[] = ['starter', 'kings1', 'kings2'];
-  for (const tier of tiers) {
-    const tierRaw = src[tier] && typeof src[tier] === 'object' ? (src[tier] as Record<string, unknown>) : null;
+  for (const tier of ARMOR_SET_ORDER) {
+    const alias = LEGACY_TIER_ALIAS.find((a) => a.tier === tier);
+    const tierRaw =
+      src[tier] && typeof src[tier] === 'object'
+        ? (src[tier] as Record<string, unknown>)
+        : alias && src[alias.legacy] && typeof src[alias.legacy] === 'object'
+          ? (src[alias.legacy] as Record<string, unknown>)
+          : null;
     if (!tierRaw) continue;
     for (const piece of GEAR_PIECE_ORDER) {
       out[tier][piece] = clampUpgradeLevel(tierRaw[piece]);
@@ -410,10 +449,9 @@ function sanitizeEquippedGear(
   if (raw && typeof raw === 'object') {
     const src = raw as Record<string, unknown>;
     for (const piece of GEAR_PIECE_ORDER) {
-      const candidate = src[piece];
-      if (!isValidGearSlotTier(candidate)) continue;
+      const candidate = normalizeGearSlotTier(src[piece], 'none');
       if (candidate === 'none') {
-        out[piece] = piece === 'sword' || piece === 'bow' ? 'starter' : 'none';
+        out[piece] = piece === 'sword' || piece === 'bow' ? 'lv1' : 'none';
       } else if (
         (pieceCounts[candidate]?.[piece] ?? 0) > 0 &&
         level >= ARMOR_SET_DEFS[candidate].requiredLevel
@@ -424,7 +462,7 @@ function sanitizeEquippedGear(
     return out;
   }
 
-  if (legacySet !== 'starter' && level >= ARMOR_SET_DEFS[legacySet].requiredLevel) {
+  if (legacySet !== 'lv1' && level >= ARMOR_SET_DEFS[legacySet].requiredLevel) {
     for (const piece of GEAR_PIECE_ORDER) {
       if ((pieceCounts[legacySet]?.[piece] ?? 0) > 0) {
         out[piece] = legacySet;
@@ -445,32 +483,13 @@ function parsePlayerSaveDoc(userId: string, raw: Record<string, unknown>, fallba
   const parsedHp = Number.isFinite(rawHp) ? Math.min(500000, Math.max(0, Math.round(rawHp))) : 120;
 
   const level = Math.min(MAX_PLAYER_LEVEL, Math.max(1, Math.round(Number(raw.level) || 1)));
-  const starterSets = Math.min(
-    999,
-    Math.max(1, Math.round(typeof raw.starterSets === 'number' ? raw.starterSets : DEFAULT_INVENTORY.starterSets)),
-  );
-  const kings1Sets = Math.min(
-    999,
-    Math.max(0, Math.round(typeof raw.kings1Sets === 'number' ? raw.kings1Sets : 0)),
-  );
-  const kings2Sets = Math.min(
-    999,
-    Math.max(0, Math.round(typeof raw.kings2Sets === 'number' ? raw.kings2Sets : 0)),
-  );
-  const pieceCounts = sanitizePieceCounts(raw.pieceCounts, {
-    starter: starterSets,
-    kings1: kings1Sets,
-    kings2: kings2Sets,
-  });
+  const setCounts = sanitizeSetCounts(raw);
+  const pieceCounts = sanitizePieceCounts(raw.pieceCounts, setCounts);
   const gearUpgradeLevels = sanitizeUpgradeLevels(raw.gearUpgradeLevels);
-  const candidateSet = isValidArmorSetTier(raw.equippedSet) ? raw.equippedSet : 'starter';
+  const candidateSet = normalizeArmorSetTier(raw.equippedSet, 'lv1');
   const ownsCandidate =
-    candidateSet === 'kings2'
-      ? kings2Sets > 0 && level >= ARMOR_SET_DEFS.kings2.requiredLevel
-      : candidateSet === 'kings1'
-        ? kings1Sets > 0 && level >= ARMOR_SET_DEFS.kings1.requiredLevel
-        : true;
-  const legacyEquippedSet = ownsCandidate ? candidateSet : 'starter';
+    (setCounts[candidateSet] ?? 0) > 0 && level >= ARMOR_SET_DEFS[candidateSet].requiredLevel;
+  const legacyEquippedSet = ownsCandidate ? candidateSet : 'lv1';
   const equippedGear = sanitizeEquippedGear(raw.equippedGear, pieceCounts, level, legacyEquippedSet);
   const equippedSet = getDominantArmorTier(equippedGear);
 
@@ -490,6 +509,7 @@ function parsePlayerSaveDoc(userId: string, raw: Record<string, unknown>, fallba
     hpPotions: Math.min(999, Math.max(0, Math.round(typeof raw.hpPotions === 'number' ? raw.hpPotions : DEFAULT_INVENTORY.hpPotions))),
     expPotions: Math.min(999, Math.max(0, Math.round(typeof raw.expPotions === 'number' ? raw.expPotions : 0))),
     divineElixirs: Math.min(999, Math.max(0, Math.round(typeof raw.divineElixirs === 'number' ? raw.divineElixirs : DEFAULT_INVENTORY.divineElixirs))),
+    warpScrolls: Math.min(999, Math.max(0, Math.round(typeof raw.warpScrolls === 'number' ? raw.warpScrolls : DEFAULT_INVENTORY.warpScrolls))),
     manaShards: Math.min(9999, Math.max(0, Math.round(typeof raw.manaShards === 'number' ? raw.manaShards : 0))),
     ancientKeys: Math.min(9999, Math.max(0, Math.round(typeof raw.ancientKeys === 'number' ? raw.ancientKeys : 0))),
     magicScrolls: Math.min(9999, Math.max(0, Math.round(typeof raw.magicScrolls === 'number' ? raw.magicScrolls : 0))),
@@ -501,9 +521,10 @@ function parsePlayerSaveDoc(userId: string, raw: Record<string, unknown>, fallba
     upgradeStonesSuper: Math.min(9999, Math.max(0, Math.round(typeof raw.upgradeStonesSuper === 'number' ? raw.upgradeStonesSuper : 0))),
     miningGloves: Math.min(999, Math.max(0, Math.round(typeof raw.miningGloves === 'number' ? raw.miningGloves : 0))),
     miningGloveDurability: Math.min(100, Math.max(0, Math.round(typeof raw.miningGloveDurability === 'number' ? raw.miningGloveDurability : 0))),
-    starterSets,
-    kings1Sets,
-    kings2Sets,
+    setCounts,
+    starterSets: setCounts.lv1,
+    kings1Sets: setCounts.lv20,
+    kings2Sets: setCounts.lv30,
     pieceCounts,
     gearUpgradeLevels,
     equippedSet,
@@ -566,6 +587,7 @@ export function buildInitialGuestSave(uid: string, preferredDisplayName?: string
     hpPotions: DEFAULT_INVENTORY.hpPotions,
     expPotions: 0,
     divineElixirs: DEFAULT_INVENTORY.divineElixirs,
+    warpScrolls: DEFAULT_INVENTORY.warpScrolls,
     manaShards: 0,
     ancientKeys: 0,
     magicScrolls: 0,
@@ -577,12 +599,13 @@ export function buildInitialGuestSave(uid: string, preferredDisplayName?: string
     upgradeStonesSuper: 0,
     miningGloves: 0,
     miningGloveDurability: 0,
-    starterSets: DEFAULT_INVENTORY.starterSets,
+    setCounts: { ...DEFAULT_INVENTORY.setCounts },
+    starterSets: DEFAULT_INVENTORY.setCounts.lv1,
     kings1Sets: 0,
     kings2Sets: 0,
     pieceCounts: createInitialPieceCounts(1),
     gearUpgradeLevels: createInitialUpgradeLevels(),
-    equippedSet: 'starter',
+    equippedSet: 'lv1',
     equippedGear: { ...DEFAULT_EQUIPPED_GEAR },
     armorEquipped: true,
     weaponMode: 'sword',
@@ -672,12 +695,12 @@ export async function ensureInitialPlayerSave(user: User, preferredDisplayName?:
           typeof rawData.gold !== 'number' ||
           typeof rawData.hpPotions !== 'number' ||
           typeof rawData.expPotions !== 'number' ||
+          typeof rawData.warpScrolls !== 'number' ||
           typeof rawData.ancientKeys !== 'number' ||
           typeof rawData.magicScrolls !== 'number' ||
           typeof rawData.bossCores !== 'number' ||
-          typeof rawData.starterSets !== 'number' ||
-          typeof rawData.kings1Sets !== 'number' ||
-          typeof rawData.kings2Sets !== 'number' ||
+          typeof rawData.setCounts !== 'object' ||
+          rawData.setCounts === null ||
           typeof rawData.pieceCounts !== 'object' ||
           rawData.pieceCounts === null ||
           typeof rawData.equippedSet !== 'string' ||
@@ -725,6 +748,7 @@ export async function ensureInitialPlayerSave(user: User, preferredDisplayName?:
         hpPotions: DEFAULT_INVENTORY.hpPotions,
         expPotions: 0,
         divineElixirs: DEFAULT_INVENTORY.divineElixirs,
+        warpScrolls: DEFAULT_INVENTORY.warpScrolls,
         manaShards: 0,
         ancientKeys: 0,
         magicScrolls: 0,
@@ -736,12 +760,13 @@ export async function ensureInitialPlayerSave(user: User, preferredDisplayName?:
         upgradeStonesSuper: 0,
         miningGloves: 0,
         miningGloveDurability: 0,
-        starterSets: DEFAULT_INVENTORY.starterSets,
+        setCounts: { ...DEFAULT_INVENTORY.setCounts },
+        starterSets: DEFAULT_INVENTORY.setCounts.lv1,
         kings1Sets: 0,
         kings2Sets: 0,
         pieceCounts: createInitialPieceCounts(1),
         gearUpgradeLevels: createInitialUpgradeLevels(),
-        equippedSet: 'starter',
+        equippedSet: 'lv1',
         equippedGear: { ...DEFAULT_EQUIPPED_GEAR },
         armorEquipped: true,
         weaponMode: 'sword',
@@ -881,25 +906,21 @@ export async function savePlayerProgress(save: PlayerSaveData): Promise<void> {
   const cleanName = sanitizeDisplayName(save.displayName || user.displayName, user.email);
 
   const level = Math.min(MAX_PLAYER_LEVEL, Math.max(1, Math.round(save.level)));
-  const starterSets = Math.min(999, Math.max(1, Math.round(save.starterSets ?? 1)));
-  const kings1Sets = Math.min(999, Math.max(0, Math.round(save.kings1Sets ?? 0)));
-  const kings2Sets = Math.min(999, Math.max(0, Math.round(save.kings2Sets ?? 0)));
-  const pieceCounts = sanitizePieceCounts(save.pieceCounts, {
-    starter: starterSets,
-    kings1: kings1Sets,
-    kings2: kings2Sets,
-  });
+  const setCounts = sanitizeSetCounts(save as unknown as Record<string, unknown>);
+  const pieceCounts = sanitizePieceCounts(save.pieceCounts, setCounts);
   const gearUpgradeLevels = sanitizeUpgradeLevels(save.gearUpgradeLevels);
-  const candidateSet = isValidArmorSetTier(save.equippedSet) ? save.equippedSet : 'starter';
+  const candidateSet = normalizeArmorSetTier(save.equippedSet, 'lv1');
   const legacySet =
-    candidateSet === 'kings2' && kings2Sets > 0 && level >= ARMOR_SET_DEFS.kings2.requiredLevel
-      ? 'kings2'
-      : candidateSet === 'kings1' && kings1Sets > 0 && level >= ARMOR_SET_DEFS.kings1.requiredLevel
-        ? 'kings1'
-        : 'starter';
+    (setCounts[candidateSet] ?? 0) > 0 && level >= ARMOR_SET_DEFS[candidateSet].requiredLevel
+      ? candidateSet
+      : 'lv1';
   const equippedGear = sanitizeEquippedGear(save.equippedGear, pieceCounts, level, legacySet);
   const equippedSet = getDominantArmorTier(equippedGear);
   const preferences = sanitizePlayerPreferences(save.preferences, user.uid);
+  const warpScrolls = Math.min(
+    999,
+    Math.max(0, Math.round(save.warpScrolls ?? DEFAULT_INVENTORY.warpScrolls)),
+  );
 
   const payload = {
     userId: user.uid,
@@ -914,6 +935,7 @@ export async function savePlayerProgress(save: PlayerSaveData): Promise<void> {
     hpPotions: Math.min(999, Math.max(0, Math.round(save.hpPotions ?? 0))),
     expPotions: Math.min(999, Math.max(0, Math.round(save.expPotions ?? 0))),
     divineElixirs: Math.min(999, Math.max(0, Math.round(save.divineElixirs ?? 0))),
+    warpScrolls,
     manaShards: Math.min(9999, Math.max(0, Math.round(save.manaShards ?? 0))),
     ancientKeys: Math.min(9999, Math.max(0, Math.round(save.ancientKeys ?? 0))),
     magicScrolls: Math.min(9999, Math.max(0, Math.round(save.magicScrolls ?? 0))),
@@ -925,9 +947,10 @@ export async function savePlayerProgress(save: PlayerSaveData): Promise<void> {
     upgradeStonesSuper: Math.min(9999, Math.max(0, Math.round(save.upgradeStonesSuper ?? 0))),
     miningGloves: Math.min(999, Math.max(0, Math.round(save.miningGloves ?? 0))),
     miningGloveDurability: Math.min(100, Math.max(0, Math.round(save.miningGloveDurability ?? 0))),
-    starterSets,
-    kings1Sets,
-    kings2Sets,
+    setCounts,
+    starterSets: setCounts.lv1,
+    kings1Sets: setCounts.lv20,
+    kings2Sets: setCounts.lv30,
     pieceCounts,
     gearUpgradeLevels,
     equippedSet,
@@ -949,9 +972,11 @@ export async function savePlayerProgress(save: PlayerSaveData): Promise<void> {
     userId: user.uid,
     displayName: cleanName,
     level,
-    starterSets,
-    kings1Sets,
-    kings2Sets,
+    warpScrolls,
+    setCounts,
+    starterSets: setCounts.lv1,
+    kings1Sets: setCounts.lv20,
+    kings2Sets: setCounts.lv30,
     pieceCounts,
     gearUpgradeLevels,
     equippedGear,
@@ -978,7 +1003,7 @@ export async function savePlayerProgress(save: PlayerSaveData): Promise<void> {
 
 const PRELOAD_IMAGE_URLS = [
   '/src/assets/images/aetherknight_hero_bg_1796748597484.jpg',
-  '/src/assets/images/aetherknight_logo_1796748595418.jpg',
+  '/ui/home-logo.webp',
   MAP_SCENE_IMAGES.village,
   MAP_SCENE_IMAGES.heaven_forest,
   MAP_SCENE_IMAGES.demon_cave,
@@ -1002,6 +1027,7 @@ const PRELOAD_IMAGE_URLS = [
   '/ui/drops/gold-coin.webp',
   '/ui/drops/hp-potion.webp',
   '/ui/drops/exp-potion.webp',
+  '/ui/drops/warp-scroll.webp',
   '/ui/drops/ancient-key.webp',
   '/ui/drops/magic-gem.webp',
   '/ui/drops/magic-scroll.webp',
@@ -1040,26 +1066,38 @@ const PRELOAD_IMAGE_URLS = [
   '/ui/skills/seraph_bow_2.webp',
   '/ui/skills/seraph_bow_3.webp',
   '/ui/skills/seraph_bow_4.webp',
-  '/ui/sets/starter_helm.webp',
-  '/ui/sets/starter_armor.webp',
-  '/ui/sets/starter_arms.webp',
-  '/ui/sets/starter_boots.webp',
+  '/ui/sets/lv1_helm.webp',
+  '/ui/sets/lv1_armor.webp',
+  '/ui/sets/lv1_arms.webp',
+  '/ui/sets/lv1_boots.webp',
+  '/ui/sets/lv10_helm.webp',
+  '/ui/sets/lv10_armor.webp',
+  '/ui/sets/lv10_arms.webp',
+  '/ui/sets/lv10_boots.webp',
+  '/ui/sets/lv20_helm.webp',
+  '/ui/sets/lv20_armor.webp',
+  '/ui/sets/lv20_arms.webp',
+  '/ui/sets/lv20_boots.webp',
+  '/ui/sets/lv30_helm.webp',
+  '/ui/sets/lv30_armor.webp',
+  '/ui/sets/lv30_arms.webp',
+  '/ui/sets/lv30_boots.webp',
+  '/ui/sets/lv40_helm.webp',
+  '/ui/sets/lv40_armor.webp',
+  '/ui/sets/lv40_arms.webp',
+  '/ui/sets/lv40_boots.webp',
+  '/ui/sets/lv50_helm.webp',
+  '/ui/sets/lv50_armor.webp',
+  '/ui/sets/lv50_arms.webp',
+  '/ui/sets/lv50_boots.webp',
   '/ui/sets/starter_ring.webp',
   '/ui/sets/starter_neck.webp',
   '/ui/sets/starter_sword.webp',
   '/ui/sets/starter_bow.webp',
-  '/ui/sets/kings1_helm.webp',
-  '/ui/sets/kings1_armor.webp',
-  '/ui/sets/kings1_arms.webp',
-  '/ui/sets/kings1_boots.webp',
   '/ui/sets/kings1_ring.webp',
   '/ui/sets/kings1_neck.webp',
   '/ui/sets/kings1_sword.webp',
   '/ui/sets/kings1_bow.webp',
-  '/ui/sets/kings2_helm.webp',
-  '/ui/sets/kings2_armor.webp',
-  '/ui/sets/kings2_arms.webp',
-  '/ui/sets/kings2_boots.webp',
   '/ui/sets/kings2_ring.webp',
   '/ui/sets/kings2_neck.webp',
   '/ui/sets/kings2_sword.webp',

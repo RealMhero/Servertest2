@@ -6,7 +6,12 @@ import {
   getKnownModelBytes,
   parseGlbArrayBuffer,
 } from '../assetDownloader';
-import type { ArmorSetTier, EquippedGearMap } from '../progression';
+import {
+  ARMOR_BODY_SLOTS,
+  ARMOR_SET_ORDER,
+  type ArmorSetTier,
+  type EquippedGearMap,
+} from '../progression';
 import type { CharacterRig } from './types';
 
 export type ArmorBodySlot = 'helm' | 'armor' | 'arms' | 'boots';
@@ -17,9 +22,8 @@ interface CachedSubMesh {
 }
 
 interface CachedCharacterAssetSet {
-  hero: Record<ArmorBodySlot, CachedSubMesh | null>;
-  lv1: Record<ArmorBodySlot, CachedSubMesh | null>;
-  lv20: Record<ArmorBodySlot, CachedSubMesh | null>;
+  hero: CachedSubMesh | null;
+  sets: Record<ArmorSetTier, CachedSubMesh | null>;
   auraBody: CachedSubMesh | null;
   wings: {
     left: CachedSubMesh | null;
@@ -29,7 +33,7 @@ interface CachedCharacterAssetSet {
   bowAura: CachedSubMesh | null;
 }
 
-// 23-bone hierarchy mirroring CharacterRig exactly (rigid lengths, unit scale at rest)
+// 26-bone hierarchy mirroring CharacterRig exactly (rigid lengths, unit scale at rest)
 const BONE_PELVIS = 0;
 const BONE_WAIST = 1;
 const BONE_CHEST = 2;
@@ -66,245 +70,88 @@ const WING_MID_DZ = -0.01;
 const WING_TIP_DX = 0.35;
 const WING_TIP_DY = 0.06;
 
+const ARMOR_SET_TIER_RANK: Record<ArmorSetTier, number> = {
+  lv1: 1,
+  lv10: 2,
+  lv20: 3,
+  lv30: 4,
+  lv40: 5,
+  lv50: 6,
+};
+
 function smoothstep(edge0: number, edge1: number, x: number): number {
   const t = THREE.MathUtils.clamp((x - edge0) / (edge1 - edge0), 0, 1);
   return t * t * (3 - 2 * t);
 }
 
 /**
- * Seals open interior cut slits left when modular armor submeshes (`armor`, `arms`, `boots`)
- * are sliced apart from a single base sculpt, so moving limbs never expose hollow gaps.
+ * Normalizes hero-v2 & T-pose setlv*-v1 full-body GLBs into canonical standing pose:
+ *  - Shifts Y by +0.952m so soles sit flush at y = 0 (height ~1.904m)
+ *  - For T-pose armor sets, smoothly rotates arm vertices (|x| > 0.215 & y > 1.24, blended
+ *    across |x|: 0.19..0.26) downward +/-86.5 deg around shoulder pivots (+/-0.240, 1.460, 0),
+ *    rotating BOTH positions and normals, and gently extends forearm/hand reach so wrists and
+ *    palms match hero-v2 & aura-v1 grips cleanly without floating weapons.
  */
-function capInteriorBoundaryLoops(geometry: THREE.BufferGeometry, partHint: string): void {
-  if (partHint !== 'armor' && partHint !== 'arms' && partHint !== 'boots') return;
-  const posAttr = geometry.getAttribute('position') as THREE.BufferAttribute | undefined;
+function prepareFullBodyGeometry(
+  geometry: THREE.BufferGeometry,
+  rotateTPoseArms: boolean,
+): Uint8Array | undefined {
+  geometry.translate(0, 0.952, 0);
+
+  if (!rotateTPoseArms) {
+    return undefined;
+  }
+
+  const posAttr = geometry.getAttribute('position') as THREE.BufferAttribute;
   const normAttr = geometry.getAttribute('normal') as THREE.BufferAttribute | undefined;
-  const uvAttr = geometry.getAttribute('uv') as THREE.BufferAttribute | undefined;
-  const indexAttr = geometry.getIndex();
-  if (!posAttr || !normAttr || !indexAttr) return;
+  const count = posAttr.count;
+  const armMask = new Uint8Array(count);
+  const maxAngleRad = (86.5 * Math.PI) / 180;
+  const pivotX = 0.240;
+  const pivotY = 1.460;
 
-  const vertCount = posAttr.count;
-  const weldMap = new Map<string, number>();
-  const vertToWeld = new Int32Array(vertCount);
-  let weldCount = 0;
-  for (let i = 0; i < vertCount; i++) {
-    const k = `${Math.round(posAttr.getX(i) * 1000)},${Math.round(posAttr.getY(i) * 1000)},${Math.round(posAttr.getZ(i) * 1000)}`;
-    let wid = weldMap.get(k);
-    if (wid === undefined) {
-      wid = weldCount++;
-      weldMap.set(k, wid);
-    }
-    vertToWeld[i] = wid;
-  }
+  for (let i = 0; i < count; i++) {
+    const x = posAttr.getX(i);
+    const y = posAttr.getY(i);
+    const absX = Math.abs(x);
 
-  const triCount = Math.floor(indexAttr.count / 3);
-  const edgeUse = new Map<string, number>();
-  const directedEdges: Array<[number, number, string]> = [];
-  for (let t = 0; t < triCount; t++) {
-    const i0 = indexAttr.getX(t * 3);
-    const i1 = indexAttr.getX(t * 3 + 1);
-    const i2 = indexAttr.getX(t * 3 + 2);
-    const pairs: Array<[number, number]> = [
-      [i0, i1],
-      [i1, i2],
-      [i2, i0],
-    ];
-    for (let e = 0; e < 3; e++) {
-      const a = pairs[e][0];
-      const b = pairs[e][1];
-      const wa = vertToWeld[a];
-      const wb = vertToWeld[b];
-      if (wa === wb) continue;
-      const uk = wa < wb ? `${wa}_${wb}` : `${wb}_${wa}`;
-      edgeUse.set(uk, (edgeUse.get(uk) ?? 0) + 1);
-      directedEdges.push([a, b, uk]);
-    }
-  }
+    if (absX <= 0.195 || y <= 1.2) continue;
 
-  const boundaryAdj = new Map<number, Array<[number, number]>>();
-  for (let i = 0; i < directedEdges.length; i++) {
-    const [a, b, uk] = directedEdges[i];
-    if (edgeUse.get(uk) !== 1) continue;
-    const wa = vertToWeld[a];
-    const wb = vertToWeld[b];
-    if (!boundaryAdj.has(wa)) boundaryAdj.set(wa, []);
-    if (!boundaryAdj.has(wb)) boundaryAdj.set(wb, []);
-    boundaryAdj.get(wa)!.push([a, b]);
-    boundaryAdj.get(wb)!.push([a, b]);
-  }
+    const blend = smoothstep(0.195, 0.265, absX) * smoothstep(1.2, 1.28, y);
+    if (blend <= 0.0005) continue;
 
-  const visitedWeld = new Set<number>();
-  const newPositions: number[] = [];
-  const newNormals: number[] = [];
-  const newUvs: number[] = [];
-  const newIndices: number[] = [];
-
-  for (const startW of boundaryAdj.keys()) {
-    if (visitedWeld.has(startW)) continue;
-    const stack = [startW];
-    visitedWeld.add(startW);
-    const loopEdges: Array<[number, number]> = [];
-    const seenEdge = new Set<string>();
-
-    while (stack.length > 0) {
-      const cur = stack.pop()!;
-      const edges = boundaryAdj.get(cur);
-      if (!edges) continue;
-      for (let i = 0; i < edges.length; i++) {
-        const [a, b] = edges[i];
-        const ek = `${a}_${b}`;
-        if (!seenEdge.has(ek)) {
-          seenEdge.add(ek);
-          loopEdges.push([a, b]);
-        }
-        const wa = vertToWeld[a];
-        const wb = vertToWeld[b];
-        if (!visitedWeld.has(wa)) {
-          visitedWeld.add(wa);
-          stack.push(wa);
-        }
-        if (!visitedWeld.has(wb)) {
-          visitedWeld.add(wb);
-          stack.push(wb);
-        }
-      }
+    if (absX > 0.215 && y > 1.24) {
+      armMask[i] = 1;
     }
 
-    if (loopEdges.length < 3) continue;
+    const sign = x >= 0 ? 1 : -1;
+    const angle = -sign * blend * maxAngleRad;
+    const cosA = Math.cos(angle);
+    const sinA = Math.sin(angle);
 
-    let minX = Infinity;
-    let maxX = -Infinity;
-    let minY = Infinity;
-    let maxY = -Infinity;
-    let minZ = Infinity;
-    let maxZ = -Infinity;
-    let cx = 0;
-    let cy = 0;
-    let cz = 0;
-    let cu = 0;
-    let cv = 0;
+    const px = sign * pivotX;
+    const dxRaw = x - px;
+    const reachScale = 1 + 0.19 * smoothstep(0.06, 0.48, Math.abs(dxRaw));
+    const dx = dxRaw * reachScale;
+    const dy = y - pivotY;
+    posAttr.setXY(i, px + dx * cosA - dy * sinA, pivotY + dx * sinA + dy * cosA);
 
-    for (let i = 0; i < loopEdges.length; i++) {
-      const a = loopEdges[i][0];
-      const px = posAttr.getX(a);
-      const py = posAttr.getY(a);
-      const pz = posAttr.getZ(a);
-      minX = Math.min(minX, px);
-      maxX = Math.max(maxX, px);
-      minY = Math.min(minY, py);
-      maxY = Math.max(maxY, py);
-      minZ = Math.min(minZ, pz);
-      maxZ = Math.max(maxZ, pz);
-      cx += px;
-      cy += py;
-      cz += pz;
-      if (uvAttr) {
-        cu += uvAttr.getX(a);
-        cv += uvAttr.getY(a);
-      }
-    }
-    const invN = 1 / loopEdges.length;
-    cx *= invN;
-    cy *= invN;
-    cz *= invN;
-    cu *= invN;
-    cv *= invN;
-
-    let shouldCap = false;
-    if (
-      partHint === 'armor' &&
-      Math.abs(cx) > 0.11 &&
-      minY > 0.90 &&
-      maxY < 1.60 &&
-      maxX - minX < 0.22
-    ) {
-      shouldCap = true;
-      cx *= 0.86; // Tuck slightly inside torso contour so it never pokes through exterior armor
-    } else if (partHint === 'arms' && maxY < 1.36) {
-      shouldCap = true;
-      cx += Math.sign(cx || 1) * 0.012;
-    } else if (
-      partHint === 'boots' &&
-      maxY < 0.83 &&
-      maxX - minX < 0.16 &&
-      maxZ - minZ < 0.16
-    ) {
-      shouldCap = true;
-    }
-
-    if (!shouldCap) continue;
-
-    // Average outward normal across loop fan triangles (b - a) x (center - a)
-    let anx = 0;
-    let any = 0;
-    let anz = 0;
-    for (let i = 0; i < loopEdges.length; i++) {
-      const [a, b] = loopEdges[i];
-      const ax = posAttr.getX(a);
-      const ay = posAttr.getY(a);
-      const az = posAttr.getZ(a);
-      const bx = posAttr.getX(b);
-      const by = posAttr.getY(b);
-      const bz = posAttr.getZ(b);
-      const ux = bx - ax;
-      const uy = by - ay;
-      const uz = bz - az;
-      const vx = cx - ax;
-      const vy = cy - ay;
-      const vz = cz - az;
-      anx += uy * vz - uz * vy;
-      any += uz * vx - ux * vz;
-      anz += ux * vy - uy * vx;
-    }
-    const nLen = Math.hypot(anx, any, anz) || 1;
-    anx /= nLen;
-    any /= nLen;
-    anz /= nLen;
-
-    const centerIdx = vertCount + newPositions.length / 3;
-    newPositions.push(cx, cy, cz);
-    newNormals.push(anx, any, anz);
-    if (uvAttr) newUvs.push(cu, cv);
-
-    for (let i = 0; i < loopEdges.length; i++) {
-      const [a, b] = loopEdges[i];
-      // Reverse edge direction (b, a, center) so winding matches the surrounding mesh outward normal
-      newIndices.push(b, a, centerIdx);
+    if (normAttr) {
+      const nx = normAttr.getX(i);
+      const ny = normAttr.getY(i);
+      const nz = normAttr.getZ(i);
+      const rnx = nx * cosA - ny * sinA;
+      const rny = nx * sinA + ny * cosA;
+      const nLen = Math.hypot(rnx, rny, nz) || 1;
+      normAttr.setXYZ(i, rnx / nLen, rny / nLen, nz / nLen);
     }
   }
 
-  if (newIndices.length === 0) return;
-
-  const extraVerts = newPositions.length / 3;
-  const totalVerts = vertCount + extraVerts;
-
-  const posOut = new Float32Array(totalVerts * 3);
-  posOut.set(posAttr.array as Float32Array);
-  posOut.set(newPositions, vertCount * 3);
-  geometry.setAttribute('position', new THREE.BufferAttribute(posOut, 3));
-
-  const normOut = new Float32Array(totalVerts * 3);
-  normOut.set(normAttr.array as Float32Array);
-  normOut.set(newNormals, vertCount * 3);
-  geometry.setAttribute('normal', new THREE.BufferAttribute(normOut, 3));
-
-  if (uvAttr) {
-    const uvOut = new Float32Array(totalVerts * 2);
-    uvOut.set(uvAttr.array as Float32Array);
-    uvOut.set(newUvs, vertCount * 2);
-    geometry.setAttribute('uv', new THREE.BufferAttribute(uvOut, 2));
-  }
-
-  const oldIdxCount = indexAttr.count;
-  const idxOut =
-    totalVerts > 65535
-      ? new Uint32Array(oldIdxCount + newIndices.length)
-      : new Uint16Array(oldIdxCount + newIndices.length);
-  for (let i = 0; i < oldIdxCount; i++) {
-    idxOut[i] = indexAttr.getX(i);
-  }
-  idxOut.set(newIndices, oldIdxCount);
-  geometry.setIndex(new THREE.BufferAttribute(idxOut, 1));
+  posAttr.needsUpdate = true;
+  if (normAttr) normAttr.needsUpdate = true;
+  geometry.computeBoundingBox();
+  geometry.computeBoundingSphere();
+  return armMask;
 }
 
 /**
@@ -315,7 +162,11 @@ function capInteriorBoundaryLoops(geometry: THREE.BufferGeometry, partHint: stri
  *  - Smooth joint blending across shoulder/elbow/wrist/hip/knee/ankle/waist/neck so
  *    attacking, jumping, flipping, and transforming never tear or stretch.
  */
-function bakeCharacterSkinAttributes(geometry: THREE.BufferGeometry, partHint: string): void {
+function bakeCharacterSkinAttributes(
+  geometry: THREE.BufferGeometry,
+  partHint: string,
+  armMask?: Uint8Array,
+): void {
   const posAttr = geometry.getAttribute('position') as THREE.BufferAttribute;
   const count = posAttr.count;
   const skinIndices = new Uint16Array(count * 4);
@@ -325,11 +176,9 @@ function bakeCharacterSkinAttributes(geometry: THREE.BufferGeometry, partHint: s
   const isLegMesh = partHint === 'boots';
   const isHelmMesh = partHint === 'helm';
   const isArmorMesh = partHint === 'armor';
-  const isUnifiedBody = partHint === 'body';
+  const isHeroBody = partHint === 'hero';
+  const isUnifiedBody = partHint === 'body' || isHeroBody;
 
-  // Triangle-bridge protection pass with 2-ring smooth falloff: marks cross-midline
-  // lower-body triangles + immediate neighbor rings so skirts/aprons blend smoothly
-  // into thighs without hard cliffs or cross-leg tearing.
   const centerBridgeVert = new Uint8Array(count);
   const centerBridgeRing1 = new Uint8Array(count);
   const centerBridgeRing2 = new Uint8Array(count);
@@ -340,6 +189,7 @@ function bakeCharacterSkinAttributes(geometry: THREE.BufferGeometry, partHint: s
       const i0 = indexAttr.getX(t * 3);
       const i1 = indexAttr.getX(t * 3 + 1);
       const i2 = indexAttr.getX(t * 3 + 2);
+      if (armMask && (armMask[i0] || armMask[i1] || armMask[i2])) continue;
       const minX = Math.min(posAttr.getX(i0), posAttr.getX(i1), posAttr.getX(i2));
       const maxX = Math.max(posAttr.getX(i0), posAttr.getX(i1), posAttr.getX(i2));
       const minY = Math.min(posAttr.getY(i0), posAttr.getY(i1), posAttr.getY(i2));
@@ -391,8 +241,25 @@ function bakeCharacterSkinAttributes(geometry: THREE.BufferGeometry, partHint: s
     weights.fill(0);
     const s = { n: 0 };
 
-    // 1. Head / Helmet region (anchors wide lv20 helm shoulder mantle up to y = 1.72 to CHEST/NECK)
-    if (isHelmMesh || y >= 1.66) {
+    const isMaskedArm = Boolean(armMask?.[i]);
+    const isHeroLoweredArm =
+      isHeroBody &&
+      y >= 0.64 &&
+      y <= 1.61 &&
+      ((y < 0.89 && absX >= 0.180 && z > -0.085) ||
+        (y >= 0.89 && y < 1.22 && absX >= 0.195 && z > -0.10) ||
+        (y >= 1.22 && absX >= 0.175 && z > -0.15));
+    const isGenericArm =
+      !armMask &&
+      isUnifiedBody &&
+      y >= 0.65 &&
+      y <= 1.61 &&
+      ((y < 0.89 && absX >= 0.190 && z > -0.065) ||
+        (y >= 0.89 && y < 1.22 && absX >= 0.205 && z > -0.085) ||
+        (y >= 1.22 && absX >= 0.175 && z > -0.13));
+
+    // 1. Head / Helmet region
+    if (!isMaskedArm && (isHelmMesh || y >= 1.66)) {
       const wMantleChest = isHelmMesh
         ? smoothstep(0.115, 0.165, absX) * (1 - smoothstep(1.66, 1.73, y))
         : 0;
@@ -408,14 +275,8 @@ function bakeCharacterSkinAttributes(geometry: THREE.BufferGeometry, partHint: s
         pushWeight(s, BONE_CHEST, wChest);
       }
     }
-    // 2. Arms region (synchronized chest/shoulder transition with armor; excludes aura coat waist)
-    else if (
-      isArmMesh ||
-      (isUnifiedBody &&
-        y >= 0.89 &&
-        y <= 1.61 &&
-        ((y < 1.22 && absX >= 0.215 && z > -0.10) || (y >= 1.22 && absX >= 0.175 && z > -0.15)))
-    ) {
+    // 2. Arms region (synchronized chest/shoulder transition + aligned elbow/wrist joints)
+    else if (isArmMesh || isMaskedArm || isHeroLoweredArm || isGenericArm) {
       const isLeft = x < 0;
       const bSh = isLeft ? BONE_L_SHOULDER : BONE_R_SHOULDER;
       const bEl = isLeft ? BONE_L_ELBOW : BONE_R_ELBOW;
@@ -425,11 +286,13 @@ function bakeCharacterSkinAttributes(geometry: THREE.BufferGeometry, partHint: s
       const wForearmMask = 1 - smoothstep(1.12, 1.34, y);
       const wArmSocket = isArmMesh
         ? wUpperChestBlend + (1 - wUpperChestBlend) * wForearmMask
-        : smoothstep(0.172, 0.235, absX) * smoothstep(0.88, 0.95, y);
+        : isMaskedArm
+          ? Math.max(smoothstep(0.172, 0.235, absX), 1 - smoothstep(1.26, 1.42, y))
+          : Math.max(smoothstep(0.170, 0.230, absX), 1 - smoothstep(1.10, 1.24, y));
       const wChest = Math.max(0, 1 - wArmSocket);
 
-      const wWrist = 1 - smoothstep(0.88, 0.97, y);
-      const wBelowElbow = 1 - smoothstep(1.19, 1.32, y);
+      const wWrist = 1 - smoothstep(0.80, 0.89, y);
+      const wBelowElbow = 1 - smoothstep(1.13, 1.26, y);
       const wElbow = Math.max(0, wBelowElbow - wWrist);
       const wShoulder = Math.max(0, 1 - wBelowElbow);
 
@@ -438,7 +301,7 @@ function bakeCharacterSkinAttributes(geometry: THREE.BufferGeometry, partHint: s
       pushWeight(s, bEl, wArmSocket * wElbow);
       pushWeight(s, bWr, wArmSocket * wWrist);
     }
-    // 3. Dedicated Armor Belt, Coat & Cape below y = 0.92 (never routes armor through leg bones!)
+    // 3. Dedicated Armor Belt, Coat & Cape below y = 0.92
     else if (isArmorMesh && y < 0.92) {
       const wRear = smoothstep(-0.04, -0.22, z);
       const wSideTail = smoothstep(0.24, 0.38, absX) * (1 - smoothstep(-0.02, 0.08, z));
@@ -459,31 +322,31 @@ function bakeCharacterSkinAttributes(geometry: THREE.BufferGeometry, partHint: s
     }
     // 4. Legs, boots, center tabards / aprons & smoothly blended aura-v1 coat tails
     else if (isLegMesh || y < 0.90) {
-      // Stage 1: anchor outer/rear aura coat onto PELVIS first (wLeg smoothly 1 -> 0 before CAPE starts)
       const wAuraAnchor = isUnifiedBody
         ? Math.max(
             smoothstep(-0.115, -0.15, z) * smoothstep(0.22, 0.35, y),
             smoothstep(0.34, 0.38, absX) * smoothstep(0.24, 0.36, y),
           )
         : 0;
-      // Stage 2: once anchored to PELVIS, flare smoothly into CAPE chain
       const wAuraCapeMask = isUnifiedBody
         ? Math.max(
             smoothstep(-0.15, -0.24, z) * smoothstep(0.35, 0.46, y),
             smoothstep(0.38, 0.46, absX) * smoothstep(0.36, 0.46, y),
           )
         : 0;
-      const wCape = isUnifiedBody && !centerBridgeVert[i]
-        ? smoothstep(0.89, 0.46, y) * wAuraCapeMask * 0.72
-        : 0;
+      const wCape =
+        isUnifiedBody && !centerBridgeVert[i]
+          ? smoothstep(0.89, 0.46, y) * wAuraCapeMask * 0.72
+          : 0;
 
-      // Lock cross-midline triangles onto BONE_PELVIS with a soft 2-ring apron taper
       const isCenterApronBand =
         (isLegMesh || isUnifiedBody) && y >= 0.36 && absX < 0.135
           ? (1 - smoothstep(0.055, 0.135, absX)) * smoothstep(0.35, 0.48, y)
           : 0;
       const isCenterSpineStrip =
-        y >= 0.20 && absX < 0.065 ? (1 - smoothstep(0.025, 0.065, absX)) * smoothstep(0.19, 0.32, y) : 0;
+        y >= 0.20 && absX < 0.065
+          ? (1 - smoothstep(0.025, 0.065, absX)) * smoothstep(0.19, 0.32, y)
+          : 0;
 
       const wBridge = centerBridgeVert[i]
         ? 1.0
@@ -525,7 +388,7 @@ function bakeCharacterSkinAttributes(geometry: THREE.BufferGeometry, partHint: s
         pushWeight(s, bAnkle, wLeg * wAnkle);
       }
     }
-    // 6. Spine / Torso (pelvis -> waist -> chest -> neck -> head, smooth collar & shoulder ramps)
+    // 5. Spine / Torso (pelvis -> waist -> chest -> neck -> head)
     else {
       if (y < 1.12) {
         const wWaist = smoothstep(0.90, 1.12, y);
@@ -582,11 +445,6 @@ function bakeCharacterSkinAttributes(geometry: THREE.BufferGeometry, partHint: s
   geometry.setAttribute('skinWeight', new THREE.Float32BufferAttribute(skinWeights, 4));
 }
 
-/**
- * Computes C1-continuous 3-bone span weights (wingRoot -> wingMid -> wingTip)
- * across `flyaura-v1.glb` wing vertices (`|x|: 0.02..1.06m`) so multi-joint
- * flapping flows smoothly without seams, tearing, or polygon stretching.
- */
 function bakeWingSkinAttributes(geometry: THREE.BufferGeometry, isLeft: boolean): void {
   const posAttr = geometry.getAttribute('position') as THREE.BufferAttribute;
   const count = posAttr.count;
@@ -601,7 +459,7 @@ function bakeWingSkinAttributes(geometry: THREE.BufferGeometry, isLeft: boolean)
     const absX = Math.abs(posAttr.getX(i));
     const u = THREE.MathUtils.clamp((absX - 0.02) / 1.04, 0, 1);
 
-    const wMidBlend = smoothstep(0.16, 0.50, u);
+    const wMidBlend = smoothstep(0.16, 0.5, u);
     const wTipBlend = smoothstep(0.52, 0.86, u);
 
     const wRoot = 1 - wMidBlend;
@@ -625,51 +483,59 @@ function bakeWingSkinAttributes(geometry: THREE.BufferGeometry, isLeft: boolean)
   geometry.setAttribute('skinWeight', new THREE.Float32BufferAttribute(skinWeights, 4));
 }
 
-type MaterialProfileTier = 'hero' | 'lv1' | 'lv20' | 'aura' | 'wing';
+type MaterialProfileTier = 'hero' | ArmorSetTier | 'aura' | 'wing';
 
 function resolvePbrProfile(
   tier: MaterialProfileTier,
-  slotKey: string,
 ): { metalness: number; roughness: number; envMapIntensity: number } {
-  if (tier === 'hero') {
-    return slotKey === 'armor' || slotKey === 'boots'
-      ? { metalness: 0.12, roughness: 0.66, envMapIntensity: 0.82 }
-      : { metalness: 0.06, roughness: 0.72, envMapIntensity: 0.76 };
+  switch (tier) {
+    case 'hero':
+      return { metalness: 0.14, roughness: 0.64, envMapIntensity: 0.85 };
+    case 'lv1':
+      return { metalness: 0.34, roughness: 0.48, envMapIntensity: 0.98 };
+    case 'lv10':
+      return { metalness: 0.4, roughness: 0.44, envMapIntensity: 1.04 };
+    case 'lv20':
+      return { metalness: 0.48, roughness: 0.4, envMapIntensity: 1.1 };
+    case 'lv30':
+      return { metalness: 0.54, roughness: 0.36, envMapIntensity: 1.16 };
+    case 'lv40':
+      return { metalness: 0.6, roughness: 0.32, envMapIntensity: 1.22 };
+    case 'lv50':
+      return { metalness: 0.66, roughness: 0.28, envMapIntensity: 1.28 };
+    case 'wing':
+      return { metalness: 0.16, roughness: 0.5, envMapIntensity: 0.95 };
+    default:
+      return { metalness: 0.22, roughness: 0.48, envMapIntensity: 0.95 };
   }
-  if (tier === 'lv1') {
-    return slotKey === 'boots'
-      ? { metalness: 0.34, roughness: 0.50, envMapIntensity: 0.98 }
-      : { metalness: 0.42, roughness: 0.44, envMapIntensity: 1.05 };
-  }
-  if (tier === 'lv20') {
-    return slotKey === 'boots'
-      ? { metalness: 0.48, roughness: 0.42, envMapIntensity: 1.10 }
-      : { metalness: 0.58, roughness: 0.34, envMapIntensity: 1.20 };
-  }
-  if (tier === 'wing') {
-    return { metalness: 0.16, roughness: 0.50, envMapIntensity: 0.95 };
-  }
-  return { metalness: 0.22, roughness: 0.48, envMapIntensity: 0.95 };
 }
 
 function extractSubMeshes(
   sceneRoot: THREE.Object3D,
   mode: 'character' | 'wing',
   tier: MaterialProfileTier,
+  fullBodyMode?: 'hero' | 'armor_tpose',
 ): Record<string, CachedSubMesh> {
   const out: Record<string, CachedSubMesh> = {};
+  const pbr = resolvePbrProfile(tier);
+
   sceneRoot.traverse((obj) => {
     if (!(obj as THREE.Mesh).isMesh) return;
     const mesh = obj as THREE.Mesh;
     const key = (mesh.name || 'body').replace(/\s+/g, '');
-    const srcMat = (Array.isArray(mesh.material) ? mesh.material[0] : mesh.material) as THREE.MeshStandardMaterial;
-    const pbr = resolvePbrProfile(tier, key);
+    const srcMat = (
+      Array.isArray(mesh.material) ? mesh.material[0] : mesh.material
+    ) as THREE.MeshStandardMaterial;
+
     const mat = new THREE.MeshStandardMaterial({
       map: srcMat?.map ?? null,
       normalMap: srcMat?.normalMap ?? null,
       roughnessMap: srcMat?.roughnessMap ?? null,
       metalnessMap: srcMat?.metalnessMap ?? null,
+      emissiveMap: srcMat?.emissiveMap ?? null,
       color: srcMat?.color ? srcMat.color.clone() : new THREE.Color(0xffffff),
+      emissive: srcMat?.emissive ? srcMat.emissive.clone() : new THREE.Color(0x000000),
+      emissiveIntensity: srcMat?.emissiveIntensity ?? 1.0,
       metalness: pbr.metalness,
       roughness: pbr.roughness,
       envMapIntensity: pbr.envMapIntensity,
@@ -680,10 +546,21 @@ function extractSubMeshes(
       mat.map.anisotropy = 8;
       mat.map.needsUpdate = true;
     }
+    if (mat.emissiveMap) {
+      mat.emissiveMap.colorSpace = THREE.SRGBColorSpace;
+      mat.emissiveMap.needsUpdate = true;
+    }
+
     const geo = mesh.geometry;
     if (!geo.getAttribute('skinIndex')) {
       if (mode === 'wing') {
         bakeWingSkinAttributes(geo, key === 'leftWing');
+      } else if (fullBodyMode === 'hero') {
+        prepareFullBodyGeometry(geo, false);
+        bakeCharacterSkinAttributes(geo, 'hero');
+      } else if (fullBodyMode === 'armor_tpose') {
+        const armMask = prepareFullBodyGeometry(geo, true);
+        bakeCharacterSkinAttributes(geo, 'body', armMask);
       } else {
         bakeCharacterSkinAttributes(geo, key);
       }
@@ -694,12 +571,23 @@ function extractSubMeshes(
   return out;
 }
 
+function extractSingleBodySubMesh(
+  sceneRoot: THREE.Object3D,
+  tier: MaterialProfileTier,
+  fullBodyMode: 'hero' | 'armor_tpose',
+): CachedSubMesh | null {
+  const parts = extractSubMeshes(sceneRoot, 'character', tier, fullBodyMode);
+  return parts.body ?? Object.values(parts)[0] ?? null;
+}
+
 function extractWeaponSubMesh(sceneRoot: THREE.Object3D): CachedSubMesh | null {
   let result: CachedSubMesh | null = null;
   sceneRoot.traverse((obj) => {
     if (result || !(obj as THREE.Mesh).isMesh) return;
     const mesh = obj as THREE.Mesh;
-    const srcMat = (Array.isArray(mesh.material) ? mesh.material[0] : mesh.material) as THREE.MeshStandardMaterial;
+    const srcMat = (
+      Array.isArray(mesh.material) ? mesh.material[0] : mesh.material
+    ) as THREE.MeshStandardMaterial;
     const mat = new THREE.MeshStandardMaterial({
       map: srcMat?.map ?? null,
       normalMap: srcMat?.normalMap ?? null,
@@ -753,21 +641,26 @@ export async function preloadCharacterGlbModels(
   onProgress?: (pctFraction: number, label: string) => void,
   onBytes?: (url: string, loaded: number, total: number, meta?: AssetFetchMeta) => void,
 ): Promise<CachedCharacterAssetSet> {
+  const charUrls = [
+    '/models/hero-v2.glb',
+    '/models/setlv1-v1.glb',
+    '/models/setlv10-v1.glb',
+    '/models/setlv20-v1.glb',
+    '/models/setlv30-v1.glb',
+    '/models/setlv40-v1.glb',
+    '/models/setlv50-v1.glb',
+    '/models/aura-v1.glb',
+    '/models/flyaura-v1.glb',
+    '/models/swordaura.glb',
+    '/models/bowaura.glb',
+  ];
+
   if (cachedAssets) {
-    const charUrls = [
-      '/models/hero-v1.glb',
-      '/models/ammorlv1-v1.glb',
-      '/models/armorrlv20-v2.glb',
-      '/models/aura-v1.glb',
-      '/models/flyaura-v1.glb',
-      '/models/swordaura.glb',
-      '/models/bowaura.glb',
-    ];
     for (const u of charUrls) {
       const b = getKnownModelBytes(u);
       onBytes?.(u, b, b, { fromCache: true });
     }
-    onProgress?.(1, 'โหลดโมเดลตัวละครและอาวุธเรียบร้อย');
+    onProgress?.(1, 'โหลดโมเดลตัวละครและชุดเกราะทั้งหมดเรียบร้อย');
     return cachedAssets;
   }
   if (loadPromise) return loadPromise;
@@ -782,7 +675,7 @@ export async function preloadCharacterGlbModels(
   };
 
   let completed = 0;
-  const total = 7;
+  const total = charUrls.length;
   const track = async (url: string, label: string) => {
     const res = await loadOne(url);
     completed += 1;
@@ -791,43 +684,52 @@ export async function preloadCharacterGlbModels(
   };
 
   loadPromise = (async () => {
-    const [heroScene, lv1Scene, lv20Scene, auraScene, wingScene, swordAuraScene, bowAuraScene] =
-      await Promise.all([
-        track('/models/hero-v1.glb', 'โหลดโมเดลตัวละครหลัก (hero-v1)...'),
-        track('/models/ammorlv1-v1.glb', 'โหลดชุดเกราะเลเวล 1...'),
-        track('/models/armorrlv20-v2.glb', 'โหลดชุดเกราะเลเวล 20/35...'),
-        track('/models/aura-v1.glb', 'โหลดร่างแปลงพลังออร่า...'),
-        track('/models/flyaura-v1.glb', 'โหลดปีกออร่าแปลงร่าง...'),
-        track('/models/swordaura.glb', 'โหลดดาบแสงออร่าแปลงร่าง...'),
-        track('/models/bowaura.glb', 'โหลดธนูแสงออร่าแปลงร่าง...'),
-      ]);
+    const [
+      heroScene,
+      lv1Scene,
+      lv10Scene,
+      lv20Scene,
+      lv30Scene,
+      lv40Scene,
+      lv50Scene,
+      auraScene,
+      wingScene,
+      swordAuraScene,
+      bowAuraScene,
+    ] = await Promise.all([
+      track('/models/hero-v2.glb', 'โหลดโมเดลฮีโร่เริ่มต้น (hero-v2)...'),
+      track('/models/setlv1-v1.glb', 'โหลดโมเดลชุดเกราะ Lv.1...'),
+      track('/models/setlv10-v1.glb', 'โหลดโมเดลชุดเกราะ Lv.10...'),
+      track('/models/setlv20-v1.glb', 'โหลดโมเดลชุดเกราะ Lv.20...'),
+      track('/models/setlv30-v1.glb', 'โหลดโมเดลชุดเกราะ Lv.30...'),
+      track('/models/setlv40-v1.glb', 'โหลดโมเดลชุดเกราะ Lv.40...'),
+      track('/models/setlv50-v1.glb', 'โหลดโมเดลชุดเกราะ Lv.50...'),
+      track('/models/aura-v1.glb', 'โหลดร่างแปลงพลังออร่า...'),
+      track('/models/flyaura-v1.glb', 'โหลดปีกออร่าแปลงร่าง...'),
+      track('/models/swordaura.glb', 'โหลดดาบแสงออร่าแปลงร่าง...'),
+      track('/models/bowaura.glb', 'โหลดธนูแสงออร่าแปลงร่าง...'),
+    ]);
 
-    const heroParts = extractSubMeshes(heroScene, 'character', 'hero');
-    const lv1Parts = extractSubMeshes(lv1Scene, 'character', 'lv1');
-    const lv20Parts = extractSubMeshes(lv20Scene, 'character', 'lv20');
     const auraParts = extractSubMeshes(auraScene, 'character', 'aura');
     const wingParts = extractSubMeshes(wingScene, 'wing', 'wing');
-    const swordAuraPart = extractWeaponSubMesh(swordAuraScene);
-    const bowAuraPart = extractWeaponSubMesh(bowAuraScene);
-
-    const mapArmorSlots = (parts: Record<string, CachedSubMesh>): Record<ArmorBodySlot, CachedSubMesh | null> => ({
-      helm: parts.helm ?? null,
-      armor: parts.armor ?? null,
-      arms: parts.arms ?? null,
-      boots: parts.boots ?? null,
-    });
 
     cachedAssets = {
-      hero: mapArmorSlots(heroParts),
-      lv1: mapArmorSlots(lv1Parts),
-      lv20: mapArmorSlots(lv20Parts),
+      hero: extractSingleBodySubMesh(heroScene, 'hero', 'hero'),
+      sets: {
+        lv1: extractSingleBodySubMesh(lv1Scene, 'lv1', 'armor_tpose'),
+        lv10: extractSingleBodySubMesh(lv10Scene, 'lv10', 'armor_tpose'),
+        lv20: extractSingleBodySubMesh(lv20Scene, 'lv20', 'armor_tpose'),
+        lv30: extractSingleBodySubMesh(lv30Scene, 'lv30', 'armor_tpose'),
+        lv40: extractSingleBodySubMesh(lv40Scene, 'lv40', 'armor_tpose'),
+        lv50: extractSingleBodySubMesh(lv50Scene, 'lv50', 'armor_tpose'),
+      },
       auraBody: auraParts.body ?? Object.values(auraParts)[0] ?? null,
       wings: {
         left: wingParts.leftWing ?? null,
         right: wingParts.rightWing ?? null,
       },
-      swordAura: swordAuraPart,
-      bowAura: bowAuraPart,
+      swordAura: extractWeaponSubMesh(swordAuraScene),
+      bowAura: extractWeaponSubMesh(bowAuraScene),
     };
 
     for (const cb of [...readyListeners]) {
@@ -853,10 +755,9 @@ export function createSwordAuraGlbInstance(): {
   const mesh = new THREE.Mesh(geometry, mat);
   mesh.castShadow = true;
   mesh.receiveShadow = false;
-  // Calibrated for swordaura.glb: blade points -Y, handle +Y (~+0.72), crossguard along X
   mesh.rotation.set(0, Math.PI * 0.5, Math.PI);
   mesh.scale.setScalar(0.68);
-  mesh.position.set(0, 0.49, 0);
+  mesh.position.set(0, 0.513, 0);
 
   const root = new THREE.Group();
   root.name = 'SeraphSwordAuraGlb';
@@ -880,14 +781,13 @@ export function createBowAuraGlbInstance(): {
   const mesh = new THREE.Mesh(geometry, mat);
   mesh.castShadow = true;
   mesh.receiveShadow = false;
-  // Straighten +24.30 deg tilt in XY plane so limb tips align vertically
   mesh.rotation.z = 0.4242;
 
   const root = new THREE.Group();
   root.name = 'SeraphBowAuraGlb';
   root.rotation.y = Math.PI * 0.5;
   root.scale.setScalar(0.65);
-  root.position.set(0, 0, -0.15);
+  root.position.set(0, 0, -0.178);
   root.add(mesh);
   return {
     root,
@@ -896,6 +796,27 @@ export function createBowAuraGlbInstance(): {
       root.removeFromParent();
     },
   };
+}
+
+function getActiveBodyArmorTier(
+  armorEquipped: boolean,
+  equippedGear: EquippedGearMap,
+): ArmorSetTier | null {
+  if (!armorEquipped) return null;
+  let bestTier: ArmorSetTier | null = null;
+  let bestRank = 0;
+  // Prioritize main chest armor tier first if worn, otherwise highest equipped body armor slot
+  if (equippedGear.armor !== 'none') {
+    return equippedGear.armor;
+  }
+  for (const slot of ARMOR_BODY_SLOTS) {
+    const t = equippedGear[slot];
+    if (t !== 'none' && ARMOR_SET_TIER_RANK[t] > bestRank) {
+      bestRank = ARMOR_SET_TIER_RANK[t];
+      bestTier = t;
+    }
+  }
+  return bestTier;
 }
 
 export interface GlbCharacterVisualsHandle {
@@ -916,7 +837,6 @@ export function createGlbCharacterVisuals(
   skinnedGroup.name = 'GlbSkinnedCharacterRoot';
   characterRoot.add(skinnedGroup);
 
-  // Build local 26-bone hierarchy matching CharacterRig rest coordinates (body + articulated wings + cape cloth)
   const bones: THREE.Bone[] = Array.from({ length: 26 }, () => new THREE.Bone());
   const rigNodes: THREE.Object3D[] = [
     rig.pelvis,
@@ -947,27 +867,27 @@ export function createGlbCharacterVisuals(
     rig.capeLower,
   ];
 
-  bones[BONE_PELVIS].position.set(0, 0.95, 0);
+  bones[BONE_PELVIS].position.set(0, 0.94, 0);
   bones[BONE_WAIST].position.set(0, 0.14, 0);
-  bones[BONE_CHEST].position.set(0, 0.20, 0);
+  bones[BONE_CHEST].position.set(0, 0.2, 0);
   bones[BONE_NECK].position.set(0, 0.305, 0.005);
   bones[BONE_HEAD].position.set(0, 0.092, 0.01);
 
-  bones[BONE_L_SHOULDER].position.set(-0.232, 0.238, 0);
-  bones[BONE_L_ELBOW].position.set(0, -0.275, 0);
-  bones[BONE_L_WRIST].position.set(0, -0.255, 0);
+  bones[BONE_L_SHOULDER].position.set(-0.240, 0.180, -0.010);
+  bones[BONE_L_ELBOW].position.set(0, -0.265, 0);
+  bones[BONE_L_WRIST].position.set(0, -0.350, 0.025);
 
-  bones[BONE_R_SHOULDER].position.set(0.232, 0.238, 0);
-  bones[BONE_R_ELBOW].position.set(0, -0.275, 0);
-  bones[BONE_R_WRIST].position.set(0, -0.255, 0);
+  bones[BONE_R_SHOULDER].position.set(0.240, 0.180, -0.010);
+  bones[BONE_R_ELBOW].position.set(0, -0.265, 0);
+  bones[BONE_R_WRIST].position.set(0, -0.350, 0.025);
 
-  bones[BONE_L_HIP].position.set(-0.104, -0.04, 0);
-  bones[BONE_L_KNEE].position.set(0, -0.42, 0);
-  bones[BONE_L_ANKLE].position.set(0, -0.405, 0);
+  bones[BONE_L_HIP].position.set(-0.104, -0.02, 0);
+  bones[BONE_L_KNEE].position.set(0, -0.46, 0);
+  bones[BONE_L_ANKLE].position.set(0, -0.40, 0);
 
-  bones[BONE_R_HIP].position.set(0.104, -0.04, 0);
-  bones[BONE_R_KNEE].position.set(0, -0.42, 0);
-  bones[BONE_R_ANKLE].position.set(0, -0.405, 0);
+  bones[BONE_R_HIP].position.set(0.104, -0.02, 0);
+  bones[BONE_R_KNEE].position.set(0, -0.46, 0);
+  bones[BONE_R_ANKLE].position.set(0, -0.40, 0);
 
   bones[BONE_L_WING_ROOT].position.set(-WING_MOUNT_X, WING_MOUNT_Y_CHEST, WING_MOUNT_Z);
   bones[BONE_L_WING_MID].position.set(-WING_MID_DX, WING_MID_DY, WING_MID_DZ);
@@ -1039,46 +959,16 @@ export function createGlbCharacterVisuals(
     return sm;
   };
 
-  // Radiant silver-platinum variant for Kings II (Lv.35) reusing Lv.20 armor mesh
-  const makeKings2Mat = (sub: CachedSubMesh | null): THREE.MeshStandardMaterial | undefined => {
-    if (!sub) return undefined;
-    const m = sub.material.clone();
-    m.color.setHex(0xf4f8ff);
-    m.emissive.setHex(0x1e3a5f);
-    m.emissiveIntensity = 0.08;
-    m.metalness = 0.64;
-    m.roughness = 0.28;
-    m.envMapIntensity = 1.25;
-    perInstanceMaterials.push(m);
-    return m;
+  const heroMesh = makeSkinnedSlot(cachedAssets.hero);
+  const setMeshes: Record<ArmorSetTier, THREE.SkinnedMesh | null> = {
+    lv1: makeSkinnedSlot(cachedAssets.sets.lv1),
+    lv10: makeSkinnedSlot(cachedAssets.sets.lv10),
+    lv20: makeSkinnedSlot(cachedAssets.sets.lv20),
+    lv30: makeSkinnedSlot(cachedAssets.sets.lv30),
+    lv40: makeSkinnedSlot(cachedAssets.sets.lv40),
+    lv50: makeSkinnedSlot(cachedAssets.sets.lv50),
   };
 
-  const heroMeshes: Record<ArmorBodySlot, THREE.SkinnedMesh | null> = {
-    helm: makeSkinnedSlot(cachedAssets.hero.helm),
-    armor: makeSkinnedSlot(cachedAssets.hero.armor),
-    arms: makeSkinnedSlot(cachedAssets.hero.arms),
-    boots: makeSkinnedSlot(cachedAssets.hero.boots),
-  };
-  const lv1Meshes: Record<ArmorBodySlot, THREE.SkinnedMesh | null> = {
-    helm: makeSkinnedSlot(cachedAssets.lv1.helm),
-    armor: makeSkinnedSlot(cachedAssets.lv1.armor),
-    arms: makeSkinnedSlot(cachedAssets.lv1.arms),
-    boots: makeSkinnedSlot(cachedAssets.lv1.boots),
-  };
-  const lv20Meshes: Record<ArmorBodySlot, THREE.SkinnedMesh | null> = {
-    helm: makeSkinnedSlot(cachedAssets.lv20.helm),
-    armor: makeSkinnedSlot(cachedAssets.lv20.armor),
-    arms: makeSkinnedSlot(cachedAssets.lv20.arms),
-    boots: makeSkinnedSlot(cachedAssets.lv20.boots),
-  };
-  const kings2Meshes: Record<ArmorBodySlot, THREE.SkinnedMesh | null> = {
-    helm: makeSkinnedSlot(cachedAssets.lv20.helm, makeKings2Mat(cachedAssets.lv20.helm)),
-    armor: makeSkinnedSlot(cachedAssets.lv20.armor, makeKings2Mat(cachedAssets.lv20.armor)),
-    arms: makeSkinnedSlot(cachedAssets.lv20.arms, makeKings2Mat(cachedAssets.lv20.arms)),
-    boots: makeSkinnedSlot(cachedAssets.lv20.boots, makeKings2Mat(cachedAssets.lv20.boots)),
-  };
-
-  // Preserve authentic original GLB colors for aura-v1.glb (zero artificial blue/cyan emissive wash)
   let auraMat: THREE.MeshStandardMaterial | undefined;
   if (cachedAssets.auraBody) {
     auraMat = cachedAssets.auraBody.material.clone();
@@ -1089,7 +979,6 @@ export function createGlbCharacterVisuals(
   }
   const auraMesh = makeSkinnedSlot(cachedAssets.auraBody, auraMat);
 
-  // Articulated 3-bone Skinned Wings (flyaura-v1.glb) with authentic original GLB colors + wind ripple
   const makeWingMaterial = (sub: CachedSubMesh): THREE.MeshStandardMaterial => {
     const m = sub.material.clone();
     m.color.setHex(0xffffff);
@@ -1114,7 +1003,7 @@ export function createGlbCharacterVisuals(
     return m;
   };
 
-  const wingWorldY = 0.95 + 0.14 + 0.20 + WING_MOUNT_Y_CHEST; // 1.325m
+  const wingWorldY = 0.94 + 0.14 + 0.2 + WING_MOUNT_Y_CHEST;
   const leftWingBindMatrix = new THREE.Matrix4().makeTranslation(-WING_MOUNT_X, wingWorldY, WING_MOUNT_Z);
   const rightWingBindMatrix = new THREE.Matrix4().makeTranslation(WING_MOUNT_X, wingWorldY, WING_MOUNT_Z);
 
@@ -1144,20 +1033,18 @@ export function createGlbCharacterVisuals(
       bones[i].quaternion.copy(rigNodes[i].quaternion);
       bones[i].scale.set(1, 1, 1);
     }
-    // Counter-pitch cape root against forward torso lean so capes trail cleanly behind instead of clipping legs
     const torsoForwardPitch = Math.max(0, activeRig.waist.rotation.x + activeRig.chest.rotation.x);
     bones[BONE_CAPE_UPPER].quaternion.slerpQuaternions(identityQuat, activeRig.capeUpper.quaternion, 0.34);
     if (torsoForwardPitch > 0.005) {
       capeCounterQuat.setFromAxisAngle(capeAxisX, -torsoForwardPitch * 0.72);
       bones[BONE_CAPE_UPPER].quaternion.multiply(capeCounterQuat);
     }
-    bones[BONE_CAPE_MID].quaternion.slerpQuaternions(identityQuat, activeRig.capeMid.quaternion, 0.30);
+    bones[BONE_CAPE_MID].quaternion.slerpQuaternions(identityQuat, activeRig.capeMid.quaternion, 0.3);
     bones[BONE_CAPE_LOWER].quaternion.slerpQuaternions(identityQuat, activeRig.capeLower.quaternion, 0.24);
     bones[BONE_CAPE_UPPER].scale.set(1, 1, 1);
     bones[BONE_CAPE_MID].scale.set(1, 1, 1);
     bones[BONE_CAPE_LOWER].scale.set(1, 1, 1);
 
-    // Apply uniform wing emergence/retraction scale strictly at the root bones
     const lwScale = THREE.MathUtils.clamp(activeRig.leftWingRoot.scale.x, 0.01, 1.05);
     const rwScale = THREE.MathUtils.clamp(activeRig.rightWingRoot.scale.x, 0.01, 1.05);
     bones[BONE_L_WING_ROOT].scale.setScalar(lwScale);
@@ -1178,19 +1065,13 @@ export function createGlbCharacterVisuals(
     if (leftWingMesh) leftWingMesh.visible = transformed;
     if (rightWingMesh) rightWingMesh.visible = transformed;
 
-    const slots: ArmorBodySlot[] = ['helm', 'armor', 'arms', 'boots'];
-    for (const s of slots) {
-      const tier: ArmorSetTier | 'none' =
-        transformed || !armorEquipped ? 'none' : equippedGear[s];
-      const hm = heroMeshes[s];
-      const m1 = lv1Meshes[s];
-      const m20 = lv20Meshes[s];
-      const mk2 = kings2Meshes[s];
-
-      if (hm) hm.visible = !transformed && tier === 'none';
-      if (m1) m1.visible = !transformed && tier === 'starter';
-      if (m20) m20.visible = !transformed && tier === 'kings1';
-      if (mk2) mk2.visible = !transformed && tier === 'kings2';
+    const activeTier = transformed ? null : getActiveBodyArmorTier(armorEquipped, equippedGear);
+    if (heroMesh) {
+      heroMesh.visible = !transformed && activeTier === null;
+    }
+    for (const tier of ARMOR_SET_ORDER) {
+      const m = setMeshes[tier];
+      if (m) m.visible = !transformed && activeTier === tier;
     }
   };
 

@@ -1,18 +1,25 @@
 import type { GLTF } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 
-export const PATCH_CACHE_NAME = 'aetherknight-patch-cache-v1';
-const PATCH_MARKER_KEY = 'aetherknight_patch_v1_ready';
+export const PATCH_CACHE_NAME = 'aetherknight-patch-cache-v2';
+const PATCH_MARKER_KEY = 'aetherknight_patch_v2_ready';
 
 export const KNOWN_MODEL_BYTES: Record<string, number> = {
-  '/models/hero-v1.glb': 2630460,
-  '/models/ammorlv1-v1.glb': 2907172,
-  '/models/armorrlv20-v2.glb': 3722532,
+  '/models/hero-v2.glb': 13427472,
+  '/models/setlv1-v1.glb': 13016756,
+  '/models/setlv10-v1.glb': 16506852,
+  '/models/setlv20-v1.glb': 16679692,
+  '/models/setlv30-v1.glb': 15785916,
+  '/models/setlv40-v1.glb': 20668852,
+  '/models/setlv50-v1.glb': 18924984,
   '/models/aura-v1.glb': 3672184,
   '/models/flyaura-v1.glb': 3134428,
   '/models/swordaura.glb': 15322404,
   '/models/bowaura.glb': 21838412,
   '/models/npc1-v1.glb': 15165852,
+  '/models/npc2-v1.glb': 20545812,
+  '/models/npc3-v1.glb': 18438940,
+  '/models/npc4-v1.glb': 17455508,
   '/models/npcyam-v1.glb': 13892124,
   '/models/tonmai1-v1.glb': 1975948,
   '/models/mon3.glb': 23672476,
@@ -24,20 +31,26 @@ export const KNOWN_MODEL_BYTES: Record<string, number> = {
   '/models/mon27-v1.glb': 14362116,
   '/models/boss31-v1.glb': 18518188,
   '/models/mon33-v1.glb': 18002972,
-  '/models/mon37-v1.glb': 20468836,
   '/models/mon44-v1.glb': 19823940,
   '/models/boss50-v1.glb': 20817364,
 };
 
 export const KNOWN_MODEL_LABELS: Record<string, string> = {
-  '/models/hero-v1.glb': 'ตัวละครหลัก (hero-v1.glb)',
-  '/models/ammorlv1-v1.glb': 'ชุดเกราะ Lv.1 (ammorlv1-v1.glb)',
-  '/models/armorrlv20-v2.glb': 'ชุดเกราะราชา Lv.20/35 (armorrlv20-v2.glb)',
+  '/models/hero-v2.glb': 'ตัวละครหลัก (hero-v2.glb)',
+  '/models/setlv1-v1.glb': 'ชุดเกราะ Lv.1 (setlv1-v1.glb)',
+  '/models/setlv10-v1.glb': 'ชุดเกราะ Lv.10 (setlv10-v1.glb)',
+  '/models/setlv20-v1.glb': 'ชุดเกราะ Lv.20 (setlv20-v1.glb)',
+  '/models/setlv30-v1.glb': 'ชุดเกราะ Lv.30 (setlv30-v1.glb)',
+  '/models/setlv40-v1.glb': 'ชุดเกราะ Lv.40 (setlv40-v1.glb)',
+  '/models/setlv50-v1.glb': 'ชุดเกราะ Lv.50 (setlv50-v1.glb)',
   '/models/aura-v1.glb': 'ร่างแปลงเทพเซราฟิม (aura-v1.glb)',
   '/models/flyaura-v1.glb': 'ปีกเทพเซราฟิม (flyaura-v1.glb)',
   '/models/swordaura.glb': 'ดาบออร่าแปลงร่าง (swordaura.glb)',
   '/models/bowaura.glb': 'ธนูออร่าแปลงร่าง (bowaura.glb)',
   '/models/npc1-v1.glb': 'NPC ช่างตีเหล็ก (npc1-v1.glb)',
+  '/models/npc2-v1.glb': 'NPC ร้านขายของ (npc2-v1.glb)',
+  '/models/npc3-v1.glb': 'NPC มาสเตอร์สกิล (npc3-v1.glb)',
+  '/models/npc4-v1.glb': 'NPC หัวหน้าหมู่บ้าน (npc4-v1.glb)',
   '/models/npcyam-v1.glb': 'ทหารยามประจำหมู่บ้าน (npcyam-v1.glb)',
   '/models/tonmai1-v1.glb': 'ต้นไม้ 3 มิติ (tonmai1-v1.glb)',
   '/models/mon3.glb': 'กวางป่า Lv.3 (mon3.glb)',
@@ -49,7 +62,6 @@ export const KNOWN_MODEL_LABELS: Record<string, string> = {
   '/models/mon27-v1.glb': 'อสรพิษปีศาจ Lv.27 (mon27-v1.glb)',
   '/models/boss31-v1.glb': 'บอสหนอนยักษ์ปีศาจ Lv.31 (boss31-v1.glb)',
   '/models/mon33-v1.glb': 'นักรบโครงกระดูก Lv.33 (mon33-v1.glb)',
-  '/models/mon37-v1.glb': 'หมอผีวิญญาณ Lv.37 (mon37-v1.glb)',
   '/models/mon44-v1.glb': 'ภูตวิญญาณแค้น Lv.44 (mon44-v1.glb)',
   '/models/boss50-v1.glb': 'บอสปีศาจยักษ์แดง Lv.50 (boss50-v1.glb)',
 };

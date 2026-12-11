@@ -69,7 +69,7 @@ export class ArticulatedCharacter {
 
   // Gear, weapon & Seraphic transformation toggle
   public armorEquipped = true;
-  public armorTier: ArmorSetTier = 'starter';
+  public armorTier: ArmorSetTier = 'lv1';
   public equippedGear: EquippedGearMap = { ...DEFAULT_EQUIPPED_GEAR };
   public weaponMode: WeaponMode = 'sword';
   public transformed = false;
@@ -284,25 +284,49 @@ export class ArticulatedCharacter {
   private applySlotMaterialPalette(slot: GearPieceSlot, tier: GearSlotTier): void {
     const m = this.weaponMaterials;
     if (!m) return;
-    const effective: ArmorSetTier = tier === 'none' ? 'starter' : tier;
+    const effective: ArmorSetTier = tier === 'none' ? 'lv1' : tier;
 
     if (slot === 'sword') {
-      if (effective === 'kings1') {
-        m.swordBladeMat.color.setHex(0xfef08a);
-        m.swordBladeMat.emissive.setHex(0x92400e);
-        m.swordBladeMat.emissiveIntensity = 0.35;
-        m.swordGuardMat.color.setHex(0xfbbf24);
-        m.swordGuardMat.emissive.setHex(0x78350f);
-        m.swordGuardMat.emissiveIntensity = 0.35;
-        m.shieldBodyMat.color.setHex(0xeab308);
-      } else if (effective === 'kings2') {
-        m.swordBladeMat.color.setHex(0xe0f2fe);
-        m.swordBladeMat.emissive.setHex(0x0ea5e9);
-        m.swordBladeMat.emissiveIntensity = 0.85;
+      if (effective === 'lv50') {
+        m.swordBladeMat.color.setHex(0xffe4e6);
+        m.swordBladeMat.emissive.setHex(0xe11d48);
+        m.swordBladeMat.emissiveIntensity = 0.92;
+        m.swordGuardMat.color.setHex(0xfde047);
+        m.swordGuardMat.emissive.setHex(0xb45309);
+        m.swordGuardMat.emissiveIntensity = 0.55;
+        m.shieldBodyMat.color.setHex(0xf43f5e);
+      } else if (effective === 'lv40') {
+        m.swordBladeMat.color.setHex(0xfef3c7);
+        m.swordBladeMat.emissive.setHex(0xd97706);
+        m.swordBladeMat.emissiveIntensity = 0.72;
         m.swordGuardMat.color.setHex(0xfde047);
         m.swordGuardMat.emissive.setHex(0x92400e);
         m.swordGuardMat.emissiveIntensity = 0.48;
+        m.shieldBodyMat.color.setHex(0xfbbf24);
+      } else if (effective === 'lv30') {
+        m.swordBladeMat.color.setHex(0xf3e8ff);
+        m.swordBladeMat.emissive.setHex(0x9333ea);
+        m.swordBladeMat.emissiveIntensity = 0.62;
+        m.swordGuardMat.color.setHex(0xe9d5ff);
+        m.swordGuardMat.emissive.setHex(0x6b21a8);
+        m.swordGuardMat.emissiveIntensity = 0.42;
+        m.shieldBodyMat.color.setHex(0xa855f7);
+      } else if (effective === 'lv20') {
+        m.swordBladeMat.color.setHex(0xe0f2fe);
+        m.swordBladeMat.emissive.setHex(0x0284c7);
+        m.swordBladeMat.emissiveIntensity = 0.48;
+        m.swordGuardMat.color.setHex(0xfbbf24);
+        m.swordGuardMat.emissive.setHex(0x78350f);
+        m.swordGuardMat.emissiveIntensity = 0.35;
         m.shieldBodyMat.color.setHex(0x38bdf8);
+      } else if (effective === 'lv10') {
+        m.swordBladeMat.color.setHex(0xdcfce7);
+        m.swordBladeMat.emissive.setHex(0x16a34a);
+        m.swordBladeMat.emissiveIntensity = 0.24;
+        m.swordGuardMat.color.setHex(0xd4a359);
+        m.swordGuardMat.emissive.setHex(0x000000);
+        m.swordGuardMat.emissiveIntensity = 0;
+        m.shieldBodyMat.color.setHex(0x4ade80);
       } else {
         m.swordBladeMat.color.setHex(0xdbe3eb);
         m.swordBladeMat.emissive.setHex(0x000000);
@@ -316,16 +340,31 @@ export class ArticulatedCharacter {
     }
 
     if (slot === 'bow') {
-      if (effective === 'kings1') {
-        m.bowStaveMat.color.setHex(0xd97706);
-        m.bowTrimMat.color.setHex(0xfbbf24);
-        m.bowTrimMat.emissive.setHex(0x78350f);
-        m.bowTrimMat.emissiveIntensity = 0.35;
-      } else if (effective === 'kings2') {
-        m.bowStaveMat.color.setHex(0xe0f2fe);
+      if (effective === 'lv50') {
+        m.bowStaveMat.color.setHex(0xffe4e6);
         m.bowTrimMat.color.setHex(0xfde047);
-        m.bowTrimMat.emissive.setHex(0x0ea5e9);
-        m.bowTrimMat.emissiveIntensity = 0.65;
+        m.bowTrimMat.emissive.setHex(0xe11d48);
+        m.bowTrimMat.emissiveIntensity = 0.78;
+      } else if (effective === 'lv40') {
+        m.bowStaveMat.color.setHex(0xfef3c7);
+        m.bowTrimMat.color.setHex(0xfbbf24);
+        m.bowTrimMat.emissive.setHex(0xd97706);
+        m.bowTrimMat.emissiveIntensity = 0.62;
+      } else if (effective === 'lv30') {
+        m.bowStaveMat.color.setHex(0xf3e8ff);
+        m.bowTrimMat.color.setHex(0xd8b4fe);
+        m.bowTrimMat.emissive.setHex(0x9333ea);
+        m.bowTrimMat.emissiveIntensity = 0.55;
+      } else if (effective === 'lv20') {
+        m.bowStaveMat.color.setHex(0xe0f2fe);
+        m.bowTrimMat.color.setHex(0xfbbf24);
+        m.bowTrimMat.emissive.setHex(0x0284c7);
+        m.bowTrimMat.emissiveIntensity = 0.42;
+      } else if (effective === 'lv10') {
+        m.bowStaveMat.color.setHex(0x84cc16);
+        m.bowTrimMat.color.setHex(0xbef264);
+        m.bowTrimMat.emissive.setHex(0x16a34a);
+        m.bowTrimMat.emissiveIntensity = 0.25;
       } else {
         m.bowStaveMat.color.setHex(0x9e714c);
         m.bowTrimMat.color.setHex(0xb88b4a);
@@ -463,13 +502,13 @@ export class ArticulatedCharacter {
 
   public getLeftHandWorldPos(out: THREE.Vector3): THREE.Vector3 {
     this.group.updateMatrixWorld(true);
-    out.set(0, -0.05, 0.01).applyMatrix4(this.rig.leftWrist.matrixWorld);
+    out.set(0, -0.082, 0.012).applyMatrix4(this.rig.leftWrist.matrixWorld);
     return out;
   }
 
   public getRightHandWorldPos(out: THREE.Vector3): THREE.Vector3 {
     this.group.updateMatrixWorld(true);
-    out.set(0, -0.05, 0.01).applyMatrix4(this.rig.rightWrist.matrixWorld);
+    out.set(0, -0.082, 0.012).applyMatrix4(this.rig.rightWrist.matrixWorld);
     return out;
   }
 
@@ -2260,9 +2299,9 @@ export class ArticulatedCharacter {
     }
 
     // Grounded crouch height calculation
-    const hLeft = (0.42 * Math.cos(leftHipX) + 0.405 * Math.cos(leftHipX + leftKneeSwing)) * Math.cos(leftHipZ);
-    const hRight = (0.42 * Math.cos(rightHipX) + 0.405 * Math.cos(rightHipX + rightKneeSwing)) * Math.cos(rightHipZ);
-    const stancePelvisY = 0.114 + (0.72 * Math.min(hLeft, hRight) + 0.28 * Math.max(hLeft, hRight)) + breathBob;
+    const hLeft = (0.46 * Math.cos(leftHipX) + 0.40 * Math.cos(leftHipX + leftKneeSwing)) * Math.cos(leftHipZ);
+    const hRight = (0.46 * Math.cos(rightHipX) + 0.40 * Math.cos(rightHipX + rightKneeSwing)) * Math.cos(rightHipZ);
+    const stancePelvisY = 0.080 + (0.72 * Math.min(hLeft, hRight) + 0.28 * Math.max(hLeft, hRight)) + breathBob;
     const locoPelvisY = 0.935 - runW * 0.045 + bounce * (1 - this.airWeight);
     const stanceWeight = Math.max(idleW, this.combatStanceWeight);
     let targetPelvisY = THREE.MathUtils.lerp(locoPelvisY, stancePelvisY, stanceWeight);
@@ -2393,8 +2432,8 @@ export class ArticulatedCharacter {
       const S = this.rig.rightShoulder.position;
       _ikU.subVectors(_ikTarget, S);
       const rawDist = _ikU.length();
-      const L1 = 0.275;
-      const L2 = 0.285;
+      const L1 = 0.265;
+      const L2 = 0.415;
       const dist = THREE.MathUtils.clamp(rawDist, 0.14, L1 + L2 - 0.02);
       if (rawDist > 0.0001) {
         _ikU.divideScalar(rawDist);

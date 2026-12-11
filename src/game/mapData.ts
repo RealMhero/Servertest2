@@ -182,9 +182,11 @@ export interface PlayerSaveData {
   upgradeStonesSuper?: number;
   miningGloves?: number;
   miningGloveDurability?: number;
-  starterSets: number;
-  kings1Sets: number;
-  kings2Sets: number;
+  warpScrolls?: number;
+  setCounts?: Partial<Record<ArmorSetTier, number>>;
+  starterSets?: number;
+  kings1Sets?: number;
+  kings2Sets?: number;
   pieceCounts?: GearPieceCounts;
   gearUpgradeLevels?: GearUpgradeLevels;
   equippedSet: ArmorSetTier;

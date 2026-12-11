@@ -102,8 +102,7 @@ function bakeGuardSkinAttributes(geometry: THREE.BufferGeometry): void {
     const isHalberd =
       (y > 1.32 && x < -0.265) ||
       (y >= 0.88 && y <= 1.32 && x < -0.345) ||
-      (y > 0.22 && y < 0.88 && x < -0.275) ||
-      (y <= 0.22 && x < -0.245);
+      (y <= 0.88 && x < -0.260);
 
     if (isHalberd) {
       pushWeight(s, BONE_L_WRIST, 1.0);
@@ -118,7 +117,7 @@ function bakeGuardSkinAttributes(geometry: THREE.BufferGeometry): void {
       pushWeight(s, BONE_CHEST, wChest);
     }
     // 3. Arms (Left holds halberd gently, Right swings naturally)
-    else if (y >= 0.86 && absX >= 0.175) {
+    else if (y >= 0.82 && absX >= 0.175) {
       const isLeft = x < 0;
       const bSh = isLeft ? BONE_L_SHOULDER : BONE_R_SHOULDER;
       const bEl = isLeft ? BONE_L_ELBOW : BONE_R_ELBOW;
@@ -127,8 +126,8 @@ function bakeGuardSkinAttributes(geometry: THREE.BufferGeometry): void {
       const wArmSocket = smoothstep(0.175, 0.245, absX);
       const wChest = Math.max(0, 1 - wArmSocket);
 
-      const wWrist = 1 - smoothstep(0.92, 1.04, y);
-      const wBelowElbow = 1 - smoothstep(1.16, 1.30, y);
+      const wWrist = 1 - smoothstep(0.84, 0.94, y);
+      const wBelowElbow = 1 - smoothstep(1.14, 1.26, y);
       const wElbow = Math.max(0, wBelowElbow - wWrist);
       const wShoulder = Math.max(0, 1 - wBelowElbow);
 
@@ -158,8 +157,8 @@ function bakeGuardSkinAttributes(geometry: THREE.BufferGeometry): void {
       const bKnee = isLeft ? BONE_L_KNEE : BONE_R_KNEE;
       const bAnkle = isLeft ? BONE_L_ANKLE : BONE_R_ANKLE;
 
-      const wAnkle = 1 - smoothstep(0.06, 0.15, y);
-      const wBelowKnee = 1 - smoothstep(0.41, 0.53, y);
+      const wAnkle = 1 - smoothstep(0.06, 0.14, y);
+      const wBelowKnee = 1 - smoothstep(0.41, 0.52, y);
       const wKnee = Math.max(0, wBelowKnee - wAnkle);
       const wHip = Math.max(0, 1 - wBelowKnee);
 
@@ -397,27 +396,27 @@ export class VillageGuard {
 
     const bones = Array.from({ length: 17 }, () => new THREE.Bone());
     // Pivots matched precisely to centered npcyam-v1.glb anatomy
-    bones[BONE_PELVIS].position.set(0, 0.84, 0);
+    bones[BONE_PELVIS].position.set(0, 0.91, 0);
     bones[BONE_WAIST].position.set(0, 0.14, 0);
-    bones[BONE_CHEST].position.set(0, 0.22, 0);
-    bones[BONE_NECK].position.set(0, 0.29, 0);
+    bones[BONE_CHEST].position.set(0, 0.20, 0);
+    bones[BONE_NECK].position.set(0, 0.28, 0);
     bones[BONE_HEAD].position.set(0, 0.11, 0);
 
-    bones[BONE_L_SHOULDER].position.set(-0.26, 0.24, 0);
-    bones[BONE_L_ELBOW].position.set(-0.04, -0.24, 0.02);
-    bones[BONE_L_WRIST].position.set(-0.02, -0.24, 0.03);
+    bones[BONE_L_SHOULDER].position.set(-0.28, 0.21, 0.03);
+    bones[BONE_L_ELBOW].position.set(0.04, -0.27, -0.06);
+    bones[BONE_L_WRIST].position.set(0.06, -0.34, 0.02);
 
-    bones[BONE_R_SHOULDER].position.set(0.22, 0.24, 0);
-    bones[BONE_R_ELBOW].position.set(0.03, -0.24, 0.02);
-    bones[BONE_R_WRIST].position.set(0.02, -0.24, 0.04);
+    bones[BONE_R_SHOULDER].position.set(0.21, 0.21, -0.01);
+    bones[BONE_R_ELBOW].position.set(0.08, -0.27, 0.04);
+    bones[BONE_R_WRIST].position.set(-0.06, -0.34, 0.05);
 
-    bones[BONE_L_HIP].position.set(-0.13, -0.04, -0.02);
-    bones[BONE_L_KNEE].position.set(0, -0.35, -0.04);
-    bones[BONE_L_ANKLE].position.set(0, -0.35, -0.02);
+    bones[BONE_L_HIP].position.set(-0.15, -0.02, 0.0);
+    bones[BONE_L_KNEE].position.set(0, -0.43, -0.03);
+    bones[BONE_L_ANKLE].position.set(0, -0.39, 0.01);
 
-    bones[BONE_R_HIP].position.set(0.13, -0.04, 0.04);
-    bones[BONE_R_KNEE].position.set(0, -0.35, 0.0);
-    bones[BONE_R_ANKLE].position.set(0, -0.35, 0.03);
+    bones[BONE_R_HIP].position.set(0.16, -0.02, 0.06);
+    bones[BONE_R_KNEE].position.set(0, -0.43, -0.04);
+    bones[BONE_R_ANKLE].position.set(0, -0.39, 0.03);
 
     this.modelHolder.add(bones[BONE_PELVIS]);
     bones[BONE_PELVIS].add(bones[BONE_WAIST]);
@@ -526,7 +525,7 @@ export class VillageGuard {
       this.bones[BONE_R_ANKLE].rotation.x = stride * 0.14 - swingR * 0.12;
 
       // Subtle vertical bounce on double-support + natural hip/spine counter-rotation
-      this.bones[BONE_PELVIS].position.y = 0.835 + Math.abs(Math.cos(this.stridePhase)) * 0.024;
+      this.bones[BONE_PELVIS].position.y = 0.905 + Math.abs(Math.cos(this.stridePhase)) * 0.020;
       this.bones[BONE_PELVIS].rotation.y = stride * 0.05;
       this.bones[BONE_WAIST].rotation.y = -stride * 0.06;
       this.bones[BONE_CHEST].rotation.x = 0.03;

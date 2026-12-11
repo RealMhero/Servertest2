@@ -46,7 +46,7 @@ interface HomeScreenProps {
 }
 
 const HERO_BG_URL = '/src/assets/images/aetherknight_hero_bg_1796748597484.jpg';
-const LOGO_URL = '/src/assets/images/aetherknight_logo_1796748595418.jpg';
+const LOGO_URL = '/ui/home-logo.webp';
 
 export const HomeScreen: React.FC<HomeScreenProps> = ({
   mapData,
@@ -156,23 +156,20 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
       <div className="relative z-10 mx-auto my-auto flex w-full max-w-md flex-col items-center px-4 py-2 text-center">
         <div className="flex shrink-0 flex-col items-center">
           {/* Game Crest Logo */}
-          <div className="relative mb-2 sm:mb-3">
-            <div className="pointer-events-none absolute -inset-2 rounded-3xl bg-gradient-to-b from-amber-400/25 via-sky-400/15 to-transparent blur-md" />
-            <div className="relative h-20 w-20 overflow-hidden rounded-2xl border-2 border-amber-300/75 bg-gradient-to-b from-stone-900 to-stone-950 shadow-[0_14px_38px_rgba(0,0,0,0.85)] sm:h-24 sm:w-24">
-              {!logoImgFailed ? (
-                <img
-                  src={LOGO_URL}
-                  alt="Aetherknight Game Crest Logo"
-                  referrerPolicy="no-referrer"
-                  onError={() => setLogoImgFailed(true)}
-                  className="h-full w-full object-cover"
-                />
-              ) : (
-                <div className="flex h-full w-full items-center justify-center bg-gradient-to-b from-amber-900/60 to-stone-950">
-                  <Swords className="h-10 w-10 text-amber-300" aria-hidden="true" />
-                </div>
-              )}
-            </div>
+          <div className="relative mb-2 flex justify-center sm:mb-3">
+            {!logoImgFailed ? (
+              <img
+                src={LOGO_URL}
+                alt="Aetherknight Game Crest Logo"
+                referrerPolicy="no-referrer"
+                onError={() => setLogoImgFailed(true)}
+                className="max-h-[clamp(76px,13dvh,126px)] w-[min(78vw,340px)] select-none object-contain drop-shadow-[0_12px_28px_rgba(0,0,0,0.92)]"
+              />
+            ) : (
+              <div className="flex h-20 w-20 items-center justify-center rounded-2xl border-2 border-amber-300/75 bg-gradient-to-b from-amber-900/60 to-stone-950 shadow-[0_14px_38px_rgba(0,0,0,0.85)]">
+                <Swords className="h-10 w-10 text-amber-300" aria-hidden="true" />
+              </div>
+            )}
           </div>
 
           <p className="font-display text-[11px] font-bold uppercase tracking-[0.28em] text-sky-300/95">

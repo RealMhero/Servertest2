@@ -161,11 +161,25 @@ function getDropVisualSpec(drop: NetworkWorldDrop): {
   if (drop.kind === 'gear_piece' && drop.gearTier && drop.gearPiece) {
     const def = ARMOR_SET_DEFS[drop.gearTier];
     const color =
-      drop.gearTier === 'kings2' ? 0x38bdf8 : drop.gearTier === 'kings1' ? 0xfbbf24 : 0xe2e8f0;
+      drop.gearTier === 'lv50'
+        ? 0xfb7185
+        : drop.gearTier === 'lv40'
+          ? 0xfbbf24
+          : drop.gearTier === 'lv30'
+            ? 0xc084fc
+            : drop.gearTier === 'lv20'
+              ? 0x38bdf8
+              : drop.gearTier === 'lv10'
+                ? 0x86efac
+                : 0xe2e8f0;
+    const plusText = drop.upgradePlus && drop.upgradePlus > 0 ? ` +${drop.upgradePlus}` : '';
     return {
       color,
-      text: `${PIECE_SLOT_LABEL_TH[drop.gearPiece]} Lv.${def.requiredLevel}`,
-      spriteKey: drop.gearTier === 'kings2' ? 'chest_open' : 'chest_closed',
+      text: `${PIECE_SLOT_LABEL_TH[drop.gearPiece]} Lv.${def.requiredLevel}${plusText}`,
+      spriteKey:
+        drop.gearTier === 'lv30' || drop.gearTier === 'lv40' || drop.gearTier === 'lv50'
+          ? 'chest_open'
+          : 'chest_closed',
     };
   }
   if (drop.kind === 'boss_core') {

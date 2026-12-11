@@ -18,6 +18,7 @@ import {
 } from '../../game/inventory';
 import {
   ARMOR_SET_DEFS,
+  ARMOR_SET_ORDER,
   type ArmorSetTier,
   type EquippedGearMap,
   GEAR_PIECE_ORDER,
@@ -123,7 +124,7 @@ export const BlacksmithModal: React.FC<BlacksmithModalProps> = React.memo(
 
     const equipCandidates = useMemo<BagEquipCandidate[]>(() => {
       const list: BagEquipCandidate[] = [];
-      const tiers: ArmorSetTier[] = ['kings2', 'kings1', 'starter'];
+      const tiers: ArmorSetTier[] = [...ARMOR_SET_ORDER].reverse();
       for (const tier of tiers) {
         const counts = inventory.pieceCounts?.[tier];
         if (!counts) continue;

@@ -80,9 +80,12 @@ const SKILL_KIT_DETAILS: Record<
 };
 
 const TIER_BADGE_TEXT: Record<ArmorSetTier, string> = {
-  starter: 'Lv.1+',
-  kings1: 'Lv.20+',
-  kings2: 'Lv.35+',
+  lv1: 'Lv.1+',
+  lv10: 'Lv.10+',
+  lv20: 'Lv.20+',
+  lv30: 'Lv.30+',
+  lv40: 'Lv.40+',
+  lv50: 'Lv.50+',
 };
 
 const LEVEL_MILESTONES: ReadonlyArray<{
@@ -90,14 +93,12 @@ const LEVEL_MILESTONES: ReadonlyArray<{
   title: string;
   detail: string;
 }> = [
-  { level: 1, title: 'เริ่มต้นเส้นทางอัศวิน', detail: 'ปลดล็อก Starter Set และสกิลดาบโล่/ธนูพื้นฐาน' },
-  { level: 5, title: 'ยศอัศวินผู้กล้า', detail: 'รับรองขั้นที่ 2 และล่ามอนสเตอร์ป่าได้คล่องตัว' },
-  { level: 14, title: 'ราชองครักษ์ศักดิ์สิทธิ์', detail: 'ยศขั้นที่ 3 พร้อมรับมือบอสเสือดำปีศาจ Lv.18' },
-  { level: 20, title: 'ปลดล็อก Set Kings I', detail: '+220 HP · ATK x1.24 · +24 DEF · +6% Crit' },
-  { level: 25, title: 'จอมทัพแห่งแสง', detail: 'ยศขั้นที่ 4 สำหรับสมรภูมิดินแดนกระดูก' },
-  { level: 35, title: 'ปลดล็อก Set Kings II', detail: '+560 HP · ATK x1.48 · +48 DEF · +12% Crit' },
-  { level: 40, title: 'ราชาอัศวินเซราฟิม', detail: 'ยศขั้นสูงสุดแห่ง Aether Knight Realm' },
-  { level: 50, title: 'ระดับสูงสุด (MAX Lv.50)', detail: 'พลังรบเต็มพิกัดพร้อมพิชิตปีศาจยักษ์แดง Lv.50' },
+  { level: 1, title: 'เริ่มต้นเส้นทางอัศวิน', detail: 'ได้รับชุด Set Lv.1 ในกระเป๋า พร้อมดาบโล่และคันธนูเริ่มต้น' },
+  { level: 10, title: 'ปลดล็อกชุด Set Lv.10', detail: 'ชุดเหล็กกล้ารุ่งอรุณ +150 HP · ATK x1.15 · +15 DEF' },
+  { level: 20, title: 'ปลดล็อกชุด Set Lv.20', detail: 'ชุดองครักษ์ราชันย์ +280 HP · ATK x1.26 · +28 DEF' },
+  { level: 30, title: 'ปลดล็อกชุด Set Lv.30', detail: 'ชุดขุนพลปีกแสง +440 HP · ATK x1.38 · +42 DEF' },
+  { level: 40, title: 'ปลดล็อกชุด Set Lv.40', detail: 'ชุดมหาอัศวินสวรรค์ +660 HP · ATK x1.54 · +62 DEF' },
+  { level: 50, title: 'ปลดล็อกชุด Set Lv.50 (MAX)', detail: 'ชุดเทพเซราฟิมนิรันดร์ +950 HP · ATK x1.74 · +88 DEF' },
 ];
 
 export interface CharacterInfoModalProps {
@@ -180,10 +181,10 @@ export const CharacterInfoModal: React.FC<CharacterInfoModalProps> = React.memo(
         boots: 'none',
         ring: 'none',
         neck: 'none',
-        sword: 'starter',
-        bow: 'starter',
+        sword: 'lv1',
+        bow: 'lv1',
       };
-      const baseNormal = computePlayerStats(playerLevel, playerExp, false, false, weaponMode, 'starter', bareGear);
+      const baseNormal = computePlayerStats(playerLevel, playerExp, false, false, weaponMode, 'lv1', bareGear);
       const current = computePlayerStats(
         playerLevel,
         playerExp,

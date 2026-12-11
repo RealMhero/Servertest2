@@ -18,6 +18,7 @@ import { ACTIVE_MAP_ID, type PlayerSaveData, type WorldMapData } from './mapData
 import { preloadAllMonsterGlbModels } from './monsterGlbModels';
 import type { GameSettings } from './settings';
 import { preloadVillageGuardModel } from './villageGuard';
+import { preloadVillageNpcModels } from './villageNpcs';
 import { preloadTreeGlbModel } from './world/treeModel';
 
 export interface UnifiedPreloadResult {
@@ -87,6 +88,9 @@ export async function preloadAllGameResources(
       emitProgress(label);
     }, onBytes),
     preloadBlacksmithNpcModel((_frac, label) => {
+      emitProgress(label);
+    }, onBytes),
+    preloadVillageNpcModels((_frac, label) => {
       emitProgress(label);
     }, onBytes),
     preloadVillageGuardModel((_frac, label) => {
